@@ -11,4 +11,16 @@ public record DocumentDto(
         Long customerCreatorId,
         Long postClientCreatorId,
         String serviceType,
-        boolean isFavorite) {}
+        boolean isFavorite) {
+
+    /** Значение реквизита по enumName или null (метод с параметром, в JSON не попадает). */
+    public String attribute(String enumName) {
+        if (attributes == null) {
+            return null;
+        }
+        return attributes.stream()
+                .filter(a -> enumName.equals(a.enumName()))
+                .map(AttributeDto::value)
+                .findFirst().orElse(null);
+    }
+}

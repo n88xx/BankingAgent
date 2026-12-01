@@ -1,0 +1,87 @@
+package by.hack.agent.draft;
+
+import by.hack.agent.bank.dto.DocumentDto;
+import org.springframework.stereotype.Component;
+
+import java.math.BigInteger;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static by.hack.agent.bank.PaydocAttr.*;
+
+/**
+ * Сборка черновика из прошлого документа (DAY1 J1.4, нужен уже шагу 3 плана J1.3).
+ *
+ * - Реквизиты получателя, сумма, назначение, счёт/УНП плательщика копируются из документа (source=API).
+ * - Дату (сегодня) и номер (максимальный + 1) ставит агент (source=AGENT).
+ * - Коды вида платежа / очерёдности / расходов / валюты / страны: если в документе их нет, агент подставляет
+ *   стандартные значения (source=AGENT) — это допущение, его пишет шаг в трассу.
+ * - DATE_RECEIVED, DATE_EXECUTION, DOC_REFERENCE не копируются: они принадлежат старому документу.
+ * - Обязательное поле без значения → source=MISSING.
+ */
+@Component
+public class DraftBuilder {
+
+    private static final DateTimeFormatter DOC_DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
+
+    /** Порядок = порядок строк в карточке черновика. */
+    private static final Map<String, String> COPIED = new LinkedHashMap<>();
+    /** Стандартные коды, если в исходном документе их нет. */
+    private static final Map<String, String> DEFAULTS = Map.of(
+            CUSTOMER_CURRENCY_CODE, "933",
+            CONTRAGENT_BANK_COUNTRY_CODE, "112",
+            PAYMENT_TYPE, "1",
+            PAYMENT_URGENCY, "21",
+            CHARGES_TYPE, "1");
+
+    static {
+        COPIED.put(CONTRAGENT, "Получатель");
+        COPIED.put(CONTRAGENT_UNP, "УНП получателя");
+        COPIED.put(CONTRAGENT_ACCOUNT, "Счёт получателя");
+        COPIED.put(CONTRAGENT_BANK_BIC, "BIC банка получателя");
+        COPIED.put(CONTRAGENT_BANK_NAME, "Банк получателя");
+        COPIED.put(CONTRAGENT_BANK_COUNTRY_CODE, "Страна банка");
+        COPIED.put(AMOUNT, "Сумма");
+        COPIED.put(CUSTOMER_CURRENCY_CODE, "Валюта");
+        COPIED.put(PAYMENT_PURPOSE, "Назначение платежа");
+        COPIED.put(CUSTOMER_ACCOUNT, "Счёт плательщика");
+        COPIED.put(CUSTOMER_UNP, "УНП плательщика");
+        COPIED.put(PAYMENT_TYPE, "Вид платежа");
+        COPIED.put(PAYMENT_URGENCY, "Очерёдность");
+        COPIED.put(CHARGES_TYPE, "Расходы");
+    }
+
+    public PaymentDraft fromDocument(DocumentDto source, LocalDate today, String docNumber) {
+        List<DraftField> fields = new ArrayList<>();
+        fields.add(new DraftField(DOC_NUMBER, "Номер документа", docNumber, FieldSource.AGENT, null));
+        fields.add(new DraftField(DOC_DATE, "Дата документа", today.format(DOC_DATE_FORMAT), FieldSource.AGENT, null));
+        COPIED.forEach((key, label) -> {
+            String value = source.attribute(key);
+            if (value != null && !value.isBlank()) {
+                fields.add(new DraftField(key, label, value, FieldSource.API, null));
+            } else if (DEFAULTS.containsKey(key)) {
+                fields.add(new DraftField(key, label, DEFAULTS.get(key), FieldSource.AGENT, null));
+            } else {
+                fields.add(new DraftField(key, label, null, FieldSource.MISSING, "Нужно заполнить"));
+            }
+        });
+        return new PaymentDraft("d-" + UUID.randomUUID().toString().substring(0, 8), fields);
+    }
+
+    /** Номер нового документа: максимальный числовой COMMON_COLUMNS_DOC_NUMBER + 1 (нет номеров → «1»). */
+    public static String nextDocNumber(Collection<DocumentDto> documents) {
+        return documents.stream()
+                .map(d -> d.attribute(DOC_NUMBER))
+                .filter(n -> n != null && n.trim().matches("\\d+"))
+                .map(n -> new BigInteger(n.trim()))
+                .max(BigInteger::compareTo)
+                .map(n -> n.add(BigInteger.ONE).toString())
+                .orElse("1");
+    }
+}

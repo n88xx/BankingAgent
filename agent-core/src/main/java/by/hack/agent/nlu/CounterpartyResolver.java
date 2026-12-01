@@ -72,7 +72,7 @@ public class CounterpartyResolver {
     }
 
     /** Нормализованное название: стеммированные слова через пробел. */
-    static String normalize(String s) {
+    public static String normalize(String s) {
         if (s == null) {
             return "";
         }
