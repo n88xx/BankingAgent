@@ -1,33 +1,24 @@
-HELP.md
+# исходные материалы хакатона (только чтение)
+Хакатон/
+*.docx
+*.pdf
+~$*
+
+# логи
+logs/
+
+# Java
 target/
-.mvn/wrapper/maven-wrapper.jar
-!**/src/main/**/target/
-!**/src/test/**/target/
-
-### STS ###
-.apt_generated
-.classpath
-.factorypath
-.project
-.settings
-.springBeans
-.sts4-cache
-
-### IntelliJ IDEA ###
-.idea
-*.iws
+*.class
+.idea/
 *.iml
-*.ipr
 
-### NetBeans ###
-/nbproject/private/
-/nbbuild/
-/dist/
-/nbdist/
-/.nb-gradle/
-build/
-!**/src/main/**/build/
-!**/src/test/**/build/
+# .NET
+bin/
+obj/
+.vs/
+*.user
 
-### VS Code ###
-.vscode/
+# OS
+Thumbs.db
+.DS_Store

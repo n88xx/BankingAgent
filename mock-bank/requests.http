@@ -1,0 +1,46 @@
+@base = http://localhost:5000
+@client = 2000000020
+
+### Клиент
+GET {{base}}/api/v1/clients/{{client}}
+X-Request-ID: {{$uuid}}
+
+### Контрагенты (фильтр по имени)
+GET {{base}}/api/v1/clients/{{client}}/counterparties?name=астра
+X-Request-ID: {{$uuid}}
+
+### Баланс
+GET {{base}}/api/v1/accounts/BY02BPSB30121962750139330010/balance
+X-Request-ID: {{$uuid}}
+
+### Документы
+GET {{base}}/api/v1/clients/{{client}}/documents?docType=PAYDOCBY&dateFrom=2026-11-01
+X-Request-ID: {{$uuid}}
+
+### Создать черновик
+POST {{base}}/api/v1/clients/{{client}}/documents
+X-Request-ID: {{$uuid}}
+Content-Type: application/json
+
+{ "docType": "PAYDOCBY", "serviceType": "MOBILE_CLIENT", "customerCreatorId": 30700047 }
+
+### Заполнить (id из ответа выше)
+PATCH {{base}}/api/v1/clients/{{client}}/documents/20095192
+X-Request-ID: {{$uuid}}
+Content-Type: application/json
+
+{ "isFavorite": false, "attributes": [ { "enumName": "COMMON_COLUMNS_AMOUNT", "value": "5000.00" } ] }
+
+### Подписать и отправить
+POST {{base}}/api/v1/clients/{{client}}/documents/20095192/sign
+X-Request-ID: {{$uuid}}
+Content-Type: application/json
+
+{ "signerId": 30700047, "postClientSignerId": 1100000025, "signType": "GOS_ECP", "signature": "MIIB...", "certificateSerial": "4A1B2C3D4E5F6789" }
+
+### Ошибка: нет X-Request-ID -> 400
+GET {{base}}/api/v1/clients/{{client}}
+
+### Ошибка: неизвестный клиент -> 404
+GET {{base}}/api/v1/clients/1
+X-Request-ID: {{$uuid}}

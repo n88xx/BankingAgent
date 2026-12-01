@@ -1,0 +1,40 @@
+{
+  "reply": "Нашёл последний платёж ООО АСТРА от 10.11.2026 на 5000.00 BYN. Подготовил черновик — проверьте реквизиты и подтвердите отправку.",
+  "kind": "DRAFT",
+  "plan": [
+    { "title": "Найти контрагента в справочнике", "status": "DONE" },
+    { "title": "Найти последний платёж", "status": "DONE" },
+    { "title": "Сформировать черновик", "status": "DONE" },
+    { "title": "Проверить остаток", "status": "DONE" },
+    { "title": "Ожидание подтверждения", "status": "WAITING" },
+    { "title": "Создать документ", "status": "PENDING" },
+    { "title": "Заполнить реквизиты", "status": "PENDING" },
+    { "title": "Подписать и отправить", "status": "PENDING" }
+  ],
+  "draft": {
+    "id": "d-1",
+    "hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "state": "AWAITING_CONFIRM",
+    "expiresAt": "2026-12-01T15:02:00Z",
+    "fields": [
+      { "key": "COMMON_COLUMNS_CONTRAGENT", "label": "Получатель", "value": "ООО АСТРА", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "label": "УНП получателя", "value": "200000100", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "label": "Счёт получателя", "value": "BY02BPSB30121962750139330000", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "label": "BIC", "value": "BPSBBY2X", "source": "API", "error": null },
+      { "key": "CONTRAGENT_BANK_NAME", "label": "Банк получателя", "value": "ОАО 'СБЕР БАНК' Г.МИНСК", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_AMOUNT", "label": "Сумма, BYN", "value": "5000.00", "source": "API", "error": null },
+      { "key": "PAYMENT_PURPOSE", "label": "Назначение", "value": "Оплата по договору", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "label": "Счёт плательщика", "value": "BY69BPSB30121159460179330000", "source": "API", "error": null },
+      { "key": "COMMON_COLUMNS_DOC_DATE", "label": "Дата документа", "value": "01.12.2026", "source": "AGENT", "error": null },
+      { "key": "COMMON_COLUMNS_DOC_NUMBER", "label": "Номер документа", "value": "2026112", "source": "AGENT", "error": null }
+    ]
+  },
+  "facts": [
+    { "text": "Контрагент ООО АСТРА найден в справочнике (CP-007)", "source": "GET /api/v1/clients/2000000020/counterparties" },
+    { "text": "Последний платёж ООО АСТРА: 10.11.2026, 5000.00 BYN, «Оплата по договору»", "source": "GET /api/v1/clients/2000000020/documents → документ 20095191 (фильтр по контрагенту выполнен агентом)" },
+    { "text": "Остаток на счёте плательщика 24950.00 BYN", "source": "GET /api/v1/accounts/{счёт}/balance" }
+  ],
+  "assumptions": [ "Повторяем платёж с теми же реквизитами и суммой" ],
+  "gaps": [],
+  "suggestions": [ "Изменить сумму", "Выбрать другой платёж" ]
+}

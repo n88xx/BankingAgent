@@ -1,0 +1,19 @@
+/* Владелец J2. Цвета источников полей черновика — CLAUDE.md, раздел 7. */
+:root {
+  --src-api: #e3f6ec;      /* API — взято из банка */
+  --src-agent: #fff6d6;    /* AGENT — предложено агентом */
+  --src-missing: #fde2e2;  /* MISSING — нужно заполнить */
+}
+
+body { margin: 0; font-family: system-ui, sans-serif; }
+header { display: flex; gap: 1rem; align-items: center; padding: .5rem 1rem; border-bottom: 1px solid #ddd; }
+main { display: grid; grid-template-columns: 1fr 420px; height: calc(100vh - 60px); }
+#chat { display: flex; flex-direction: column; border-right: 1px solid #ddd; }
+#messages { flex: 1; overflow-y: auto; padding: 1rem; }
+#chat-form { display: flex; gap: .5rem; padding: .5rem; }
+#chat-input { flex: 1; }
+#side { overflow-y: auto; padding: 0 1rem; }
+
+tr.src-API { background: var(--src-api); }
+tr.src-AGENT { background: var(--src-agent); }
+tr.src-MISSING { background: var(--src-missing); }

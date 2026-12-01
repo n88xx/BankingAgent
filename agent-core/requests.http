@@ -1,0 +1,20 @@
+### Сценарий дня 1: повтор платежа (sessionId — любой UUID)
+POST http://localhost:8080/api/chat
+Content-Type: application/json
+
+{ "sessionId": "11111111-1111-1111-1111-111111111111", "text": "повтори последний платёж астра" }
+
+### Подтверждение (draftId и hash — из ответа выше)
+POST http://localhost:8080/api/drafts/d-1/confirm
+Content-Type: application/json
+
+{ "sessionId": "11111111-1111-1111-1111-111111111111", "hash": "PASTE_HASH" }
+
+### Отмена
+POST http://localhost:8080/api/drafts/d-1/reject
+Content-Type: application/json
+
+{ "sessionId": "11111111-1111-1111-1111-111111111111" }
+
+### Журнал
+GET http://localhost:8080/api/audit?sessionId=11111111-1111-1111-1111-111111111111

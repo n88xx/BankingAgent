@@ -1,0 +1,30 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: agent-core
+  web:
+    resources:
+      static-locations: file:../ui/
+
+bank:
+  mode: fake            # fake = данные из ../data в памяти; http = mock-bank
+  url: http://localhost:5000
+  timeout-seconds: 5
+
+data:
+  dir: ../data
+
+llm:
+  enabled: false        # true = Ollama, false = только FallbackParser
+  base-url: http://localhost:11434
+  model: qwen3:4b
+  prompts-dir: ../ml/prompts
+  timeout-seconds: 5    # дольше -> FallbackParser
+
+confirmation:
+  timeout-seconds: 120
+
+audit:
+  file: ../logs/audit.jsonl

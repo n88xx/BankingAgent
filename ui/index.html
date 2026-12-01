@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI-агент СДБО</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>AI-агент бизнес-банка</h1>
+    <button id="btn-new-session" type="button">Новая сессия</button>
+    <button id="btn-audit" type="button">Аудит</button>
+  </header>
+
+  <main>
+    <section id="chat" aria-label="Чат">
+      <div id="messages"></div>
+      <form id="chat-form">
+        <input id="chat-input" type="text" autocomplete="off" placeholder="Например: повтори последний платёж АСТРА">
+        <button type="submit">Отправить</button>
+      </form>
+    </section>
+
+    <aside id="side">
+      <section id="plan-block">
+        <h2>План</h2>
+        <ol id="plan"></ol>
+      </section>
+
+      <section id="draft-block" hidden>
+        <h2>Черновик платежа</h2>
+        <table id="draft-fields"></table>
+        <div id="draft-timer"></div>
+        <div class="draft-actions">
+          <button id="btn-confirm" type="button">Подписать и отправить</button>
+          <button id="btn-reject" type="button">Отмена</button>
+        </div>
+      </section>
+
+      <section id="facts-block">
+        <h2>Факты</h2>
+        <ul id="facts"></ul>
+        <h3>Допущения</h3>
+        <ul id="assumptions"></ul>
+        <h3>Чего не хватает</h3>
+        <ul id="gaps"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="audit-dialog">
+    <table id="audit-table"></table>
+    <button id="btn-audit-close" type="button">Закрыть</button>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+server:
+  port: 5000
+
+spring:
+  application:
+    name: mock-bank
+
+data:
+  dir: ../data
+
+mock:
+  strict-iban: false    # true = 400 на IBAN с неверной контрольной суммой (PLAN.md, раздел 6)

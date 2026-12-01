@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": ["REPEAT_PAYMENT", "CREATE_PAYMENT", "FIND_PAYMENT", "FORECAST", "BALANCE",
+               "STATUS_CHECK", "EXPLAIN", "CONFIRM", "REJECT", "UNKNOWN"]
+    },
+    "counterparty": { "type": ["string", "null"] },
+    "amount":       { "type": ["string", "null"] },
+    "purpose":      { "type": ["string", "null"] },
+    "dateFrom":     { "type": ["string", "null"] },
+    "dateTo":       { "type": ["string", "null"] },
+    "documentRef":  { "type": ["string", "null"] }
+  },
+  "required": ["intent", "counterparty", "amount", "purpose", "dateFrom", "dateTo", "documentRef"],
+  "additionalProperties": false
+}

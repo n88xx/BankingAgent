@@ -1,0 +1,3 @@
+{"text": "повтори последний платёж астре", "expected": {"intent": "REPEAT_PAYMENT", "counterparty": "астре", "amount": null, "purpose": null, "dateFrom": null, "dateTo": null, "documentRef": null}}
+{"text": "переведи денег", "expected": {"intent": "CREATE_PAYMENT", "counterparty": null, "amount": null, "purpose": null, "dateFrom": null, "dateTo": null, "documentRef": null}}
+{"text": "переведи -500 Белтехсервису", "expected": {"intent": "CREATE_PAYMENT", "counterparty": "Белтехсервису", "amount": "-500", "purpose": null, "dateFrom": null, "dateTo": null, "documentRef": null}}
