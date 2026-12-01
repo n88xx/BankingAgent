@@ -13,6 +13,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 
@@ -37,13 +38,29 @@ public class BankConfig {
                                  @Value("${data.dir:../data}") String dataDir,
                                  ObjectMapper mapper,
                                  RestClient.Builder restClientBuilder,
-                                 AuditLogger audit) {
+                                 AuditLogger audit,
+                                 Clock clock) {
         BankClient raw = switch (mode.trim().toLowerCase()) {
             case "http" -> new HttpBankClient(restClientBuilder, mapper, url, timeoutSeconds);
-            case "fake" -> new FakeBankClient(mapper, Path.of(dataDir));
+            case "fake" -> new FakeBankClient(mapper, requireDataDir(dataDir), clock);
             default -> throw new IllegalStateException("bank.mode должен быть fake или http, а не " + mode);
         };
         log.info("Клиент банка: bank.mode={}{}", mode, "http".equalsIgnoreCase(mode.trim()) ? " (" + url + ")" : "");
         return new AuditingBankClient(raw, audit);
+    }
+
+    /**
+     * Пути относительные (../data): запуск не из agent-core/ раньше давал банк без данных и только warn.
+     * Нет каталога — падаем при старте с понятным текстом. Отдельные файлы внутри могут отсутствовать
+     * (данные от ML появляются постепенно), это предупреждение FakeBankClient.
+     */
+    private static Path requireDataDir(String dataDir) {
+        Path dir = Path.of(dataDir);
+        if (!Files.isDirectory(dir)) {
+            throw new IllegalStateException("Каталог данных data.dir=" + dataDir + " не найден ("
+                    + dir.toAbsolutePath().normalize() + "). Запускайте agent-core из папки agent-core/ "
+                    + "или задайте --data.dir=<путь к data/>.");
+        }
+        return dir;
     }
 }

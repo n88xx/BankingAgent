@@ -18,7 +18,7 @@ import java.util.stream.Collectors;
  * 1. Запрос из 9 цифр — точное совпадение по УНП.
  * 2. Нормализация: нижний регистр, ё→е, без кавычек и пунктуации, без ООО/УП/ОАО/ЧУП/ИП и т.п.
  * 3. У слов длиннее 4 букв отрезается падежное окончание (1–2 буквы): «астре» → «астр», «Белтехсервису» → «белтехсервис».
- * 4. Совпадение: нормализованный запрос содержит нормализованное название или наоборот.
+ * 4. Совпадение по словам (равны или префикс от 4 букв), а не по подстроке — см. wordsMatch.
  * 5. Совпало несколько, но ровно одно совпало полностью — берём его; иначе Ambiguous.
  */
 @Component
@@ -35,6 +35,7 @@ public class CounterpartyResolver {
     private static final int MIN_QUERY_LENGTH = 3;
     private static final int MIN_STEM_LENGTH = 3;
     private static final int MAX_CANDIDATES = 5;
+    private static final int MIN_PREFIX = 4;
 
     public CounterpartyMatch resolve(String query, List<CounterpartyDto> directory) {
         List<CounterpartyDto> all = directory == null ? List.of() : directory;
@@ -49,10 +50,7 @@ public class CounterpartyResolver {
             return new CounterpartyMatch.NotFound(q, candidates(nq, all));
         }
         List<CounterpartyDto> matched = all.stream()
-                .filter(c -> {
-                    String nc = normalize(c.name());
-                    return !nc.isEmpty() && (nc.contains(nq) || nq.contains(nc));
-                })
+                .filter(c -> wordsMatch(nq, normalize(c.name())))
                 .toList();
         if (matched.size() > 1) {
             List<CounterpartyDto> exact = matched.stream().filter(c -> normalize(c.name()).equals(nq)).toList();
@@ -61,6 +59,34 @@ public class CounterpartyResolver {
             }
         }
         return byCount(q, matched, all);
+    }
+
+    /**
+     * Совпадение по словам, а не по подстроке: все слова запроса находятся среди слов названия или наоборот.
+     * Слова совпадают, если равны или одно — начало другого длиной от {@value MIN_PREFIX} букв
+     * («белтех» → «белтехсервис»). Поэтому «астр» не совпадает с «пиастр», а короткое имя («ли») — только точно.
+     */
+    static boolean wordsMatch(String normalizedQuery, String normalizedName) {
+        List<String> q = words(normalizedQuery);
+        List<String> n = words(normalizedName);
+        if (q.isEmpty() || n.isEmpty()) {
+            return false;
+        }
+        return allCovered(q, n) || allCovered(n, q);
+    }
+
+    private static boolean allCovered(List<String> what, List<String> by) {
+        return what.stream().allMatch(w -> by.stream().anyMatch(b -> wordMatch(w, b)));
+    }
+
+    private static boolean wordMatch(String a, String b) {
+        return a.equals(b)
+                || (a.length() >= MIN_PREFIX && b.startsWith(a))
+                || (b.length() >= MIN_PREFIX && a.startsWith(b));
+    }
+
+    private static List<String> words(String normalized) {
+        return Arrays.stream(normalized.split(" ")).filter(w -> !w.isEmpty()).toList();
     }
 
     private static CounterpartyMatch byCount(String q, List<CounterpartyDto> matched, List<CounterpartyDto> all) {

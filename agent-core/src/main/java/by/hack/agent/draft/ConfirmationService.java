@@ -68,8 +68,9 @@ public class ConfirmationService {
             throw new ConfirmationException(409,
                     "Реквизиты черновика не совпадают с теми, что вы подтверждаете. Проверьте черновик ещё раз.");
         }
+        // сначала след в журнале (fail closed), потом CONFIRMED: без записи о согласии в банк не идём
+        audit.eventStrict(AuditType.CONFIRMATION_GRANTED, draft, Map.of("channel", channel));
         draft.confirm();
-        audit.event(AuditType.CONFIRMATION_GRANTED, draft, Map.of("channel", channel));
 
         ExecutionContext ctx = session.context();
         ExecutionOutcome outcome = executor.resume(ctx);

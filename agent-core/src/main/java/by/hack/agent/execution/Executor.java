@@ -1,5 +1,6 @@
 package by.hack.agent.execution;
 
+import by.hack.agent.audit.AuditUnavailableException;
 import by.hack.agent.bank.BankApiException;
 import by.hack.agent.draft.DraftState;
 import by.hack.agent.draft.PaymentDraft;
@@ -91,6 +92,8 @@ public class Executor {
             return StepResult.failed(e.status() > 0
                     ? "Банк ответил ошибкой (код " + e.status() + "): " + e.getMessage()
                     : e.getMessage());
+        } catch (AuditUnavailableException e) {
+            return StepResult.failed(e.getMessage());
         } catch (RuntimeException e) {
             log.error("Шаг «{}» упал", step.title(), e);
             return StepResult.failed("Внутренняя ошибка агента на шаге «" + step.title() + "»");

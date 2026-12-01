@@ -103,12 +103,40 @@ class AuditingBankClientTest {
                 List.of(new DraftField("COMMON_COLUMNS_AMOUNT", "Сумма", "5000.00", FieldSource.API, null)));
         draft.confirm();
         long id = bank.createDocument(CLIENT, draft);
-        JsonNode e = lines().get(0);
+        List<JsonNode> lines = lines();
+        assertThat(lines).hasSize(2);
+
+        // ревью, п.7: след в журнале ДО вызова банка, с тем же requestId
+        JsonNode before = lines.get(0);
+        assertThat(before.get("type").asText()).isEqualTo("API_CALL");
+        assertThat(before.get("details").get("phase").asText()).isEqualTo("request");
+        assertThat(before.get("httpStatus").isNull()).isTrue();
+
+        JsonNode e = lines.get(1);
         assertThat(e.get("type").asText()).isEqualTo("API_CALL");
+        assertThat(e.get("details").get("phase").asText()).isEqualTo("response");
+        assertThat(e.get("requestId").asText()).isEqualTo(before.get("requestId").asText());
         assertThat(e.get("method").asText()).isEqualTo("POST");
         assertThat(e.get("httpStatus").asInt()).isEqualTo(201);
         assertThat(e.get("draftId").asText()).isEqualTo("d-2");
         assertThat(e.get("draftHash").asText()).isEqualTo(draft.hash());
         assertThat(e.get("details").get("documentId").asLong()).isEqualTo(id);
+    }
+
+    /** Ревью, п.7: журнал не пишется → изменяющий вызов не выполняется (fail closed). GET при этом работает. */
+    @Test
+    void writeIsRefusedWhenAuditFileIsUnavailable() throws Exception {
+        Path notAFile = tmp.resolve("audit-is-a-directory");
+        Files.createDirectories(notAFile);
+        AuditLogger broken = new AuditLogger(mapper, notAFile, Clock.systemUTC());
+        FakeBankClient fake = new FakeBankClient(mapper, tmp.resolve("data"));
+        AuditingBankClient guarded = new AuditingBankClient(fake, broken);
+        PaymentDraft draft = new PaymentDraft("d-3",
+                List.of(new DraftField("COMMON_COLUMNS_AMOUNT", "Сумма", "5000.00", FieldSource.API, null)));
+        draft.confirm();
+
+        assertThat(guarded.getDocuments(CLIENT, DocumentFilter.payments())).hasSize(3);
+        assertThatThrownBy(() -> guarded.createDocument(CLIENT, draft)).isInstanceOf(AuditUnavailableException.class);
+        assertThat(fake.getDocuments(CLIENT, DocumentFilter.payments())).hasSize(3);
     }
 }

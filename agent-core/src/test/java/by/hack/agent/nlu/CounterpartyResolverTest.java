@@ -74,6 +74,19 @@ class CounterpartyResolverTest {
         assertThat(((CounterpartyMatch.Ambiguous) match).options()).containsExactly(ASTRA_PLUS, astraService);
     }
 
+    /** Ревью, п.8: подстрока внутри слова и короткие имена не дают ложных совпадений. */
+    @Test
+    void noFalseMatchesInsideWordsOrOnShortNames() {
+        CounterpartyDto piastr = cp("cp-6", "ООО Пиастр", "196666666");
+        CounterpartyDto li = cp("cp-7", "ИП Ли", "197777777");
+        assertThat(resolver.resolve("астре", List.of(piastr, BELTECH))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("литр", List.of(li))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("калина", List.of(li))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("ли", List.of(li, BELTECH))).isInstanceOf(CounterpartyMatch.NotFound.class); // < 3 букв
+        assertThat(resolver.resolve("ИП Ли", List.of(li, BELTECH))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("пиастру", List.of(piastr, ASTRA))).isEqualTo(new CounterpartyMatch.Found(piastr));
+    }
+
     @Test
     void unpIsExactMatch() {
         assertThat(resolver.resolve("192222222", List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(BELTECH));

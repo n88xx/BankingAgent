@@ -21,6 +21,7 @@ public class PaymentDraft {
     private final String hash;
     /** customerCreatorId исходного документа: нужен телу POST create и sign (может быть null). */
     private final Long customerCreatorId;
+    private final List<String> blockingErrors = new ArrayList<>();
     private DraftState state = DraftState.AWAITING_CONFIRM;
     private Instant expiresAt;
 
@@ -83,6 +84,16 @@ public class PaymentDraft {
                 fields.set(i, fields.get(i).withError(error));
             }
         }
+    }
+
+    /** Блокирующая ошибка предвалидации: такой черновик подтвердить нельзя. */
+    public synchronized void markBlockingError(String key, String error) {
+        markError(key, error);
+        blockingErrors.add(field(key) == null ? error : field(key).label() + ": " + error);
+    }
+
+    public synchronized List<String> blockingErrors() {
+        return List.copyOf(blockingErrors);
     }
 
     public boolean hasMissing() {

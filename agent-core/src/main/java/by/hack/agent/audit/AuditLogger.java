@@ -1,7 +1,6 @@
 package by.hack.agent.audit;
 
 import by.hack.agent.draft.PaymentDraft;
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,17 +54,40 @@ public class AuditLogger {
 
     /** Событие агента (не вызов банка) в текущем AuditContext. draft может быть null. */
     public AuditEvent event(AuditType type, PaymentDraft draft, Map<String, Object> details) {
-        return write(new AuditEvent(now(), AuditContext.sessionId(), AuditContext.traceId(), type,
-                null, null, null, null, null,
-                draft == null ? null : draft.id(), draft == null ? null : draft.hash(), details));
+        return write(agentEvent(type, draft, details), false);
+    }
+
+    /**
+     * То же, но «fail closed»: если строку не удалось записать в файл — {@link AuditUnavailableException}.
+     * Для решений, после которых следует запись в банк (CONFIRMATION_GRANTED): без следа в журнале не действуем.
+     */
+    public AuditEvent eventStrict(AuditType type, PaymentDraft draft, Map<String, Object> details) {
+        return write(agentEvent(type, draft, details), true);
     }
 
     /** Вызов банка (пишет AuditingBankClient). */
     public AuditEvent apiCall(AuditType type, String requestId, String method, String endpoint, Integer httpStatus,
                               long latencyMs, PaymentDraft draft, Map<String, Object> details) {
-        return write(new AuditEvent(now(), AuditContext.sessionId(), AuditContext.traceId(), type,
+        return write(apiEvent(type, requestId, method, endpoint, httpStatus, latencyMs, draft, details), false);
+    }
+
+    /** Запись о попытке изменяющего вызова ДО обращения к банку, «fail closed». */
+    public AuditEvent apiCallStrict(AuditType type, String requestId, String method, String endpoint,
+                                    PaymentDraft draft, Map<String, Object> details) {
+        return write(apiEvent(type, requestId, method, endpoint, null, null, draft, details), true);
+    }
+
+    private AuditEvent agentEvent(AuditType type, PaymentDraft draft, Map<String, Object> details) {
+        return new AuditEvent(now(), AuditContext.sessionId(), AuditContext.traceId(), type,
+                null, null, null, null, null,
+                draft == null ? null : draft.id(), draft == null ? null : draft.hash(), details);
+    }
+
+    private AuditEvent apiEvent(AuditType type, String requestId, String method, String endpoint, Integer httpStatus,
+                                Long latencyMs, PaymentDraft draft, Map<String, Object> details) {
+        return new AuditEvent(now(), AuditContext.sessionId(), AuditContext.traceId(), type,
                 requestId, method, endpoint, httpStatus, latencyMs,
-                draft == null ? null : draft.id(), draft == null ? null : draft.hash(), details));
+                draft == null ? null : draft.id(), draft == null ? null : draft.hash(), details);
     }
 
     public synchronized List<AuditEvent> forSession(String sessionId) {
@@ -76,7 +98,7 @@ public class AuditLogger {
         return TS.format(clock.instant());
     }
 
-    private synchronized AuditEvent write(AuditEvent event) {
+    private synchronized AuditEvent write(AuditEvent event, boolean strict) {
         events.add(event);
         if (events.size() > MAX_IN_MEMORY) {
             events.remove(0);
@@ -88,10 +110,11 @@ public class AuditLogger {
                 Files.createDirectories(parent);
             }
             Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (JsonProcessingException e) {
-            log.error("Аудит: не удалось сериализовать событие {}", event.type(), e);
         } catch (IOException e) {
-            log.error("Аудит: не удалось записать в {}: {}", file, e.getMessage());
+            log.error("Аудит: не удалось записать событие {} в {}: {}", event.type(), file, e.getMessage());
+            if (strict) {
+                throw new AuditUnavailableException(event.type());
+            }
         }
         return event;
     }

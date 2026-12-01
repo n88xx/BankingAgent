@@ -16,7 +16,8 @@ import java.util.regex.Pattern;
 public final class DraftHasher {
 
     private static final Pattern INVISIBLE = Pattern.compile("[\\u200B-\\u200D\\uFEFF]");
-    private static final Pattern SPACES = Pattern.compile("\\s+");
+    /** Любые пробельные символы, включая Unicode-пробелы категории Z (U+00A0, U+202F, U+2009 и т.п.). */
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
 
     private DraftHasher() {
     }
@@ -41,7 +42,7 @@ public final class DraftHasher {
         }
         String s = Normalizer.normalize(value, Normalizer.Form.NFC);
         s = INVISIBLE.matcher(s).replaceAll("");
-        s = s.replace((char) 0x00A0, ' '); // неразрывный пробел
-        return SPACES.matcher(s.strip()).replaceAll(" ");
+        // сначала все пробелы (в т.ч. неразрывные) → один обычный, потом trim: strip() их не считает пробелами
+        return SPACES.matcher(s).replaceAll(" ").strip();
     }
 }

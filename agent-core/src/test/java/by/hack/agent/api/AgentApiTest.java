@@ -111,7 +111,8 @@ class AgentApiTest {
 
     private List<AuditEvent> writes(String session) {
         return audit.forSession(session).stream()
-                .filter(e -> e.type() == AuditType.API_CALL && !"GET".equals(e.method())).toList();
+                .filter(e -> e.type() == AuditType.API_CALL && !"GET".equals(e.method())
+                        && "response".equals(e.details().get("phase"))).toList();
     }
 
     private static List<String> statuses(JsonNode response) {
@@ -124,7 +125,8 @@ class AgentApiTest {
         JsonNode r = chat(s, "повтори последний платёж астре");
 
         assertThat(r.get("kind").asText()).isEqualTo("DRAFT");
-        assertThat(r.get("reply").asText()).contains("ООО \"АСТРА\"").contains("5000.00").contains("подтвердите");
+        assertThat(r.get("reply").asText()).startsWith("Черновик платежа подготовлен. Подтвердите отправку.")
+                .contains("ООО \"АСТРА\"").contains("5000.00").contains("Оплата по договору");
         assertThat(statuses(r)).containsExactly("DONE", "DONE", "DONE", "DONE", "WAITING", "PENDING", "PENDING", "PENDING");
         JsonNode draft = r.get("draft");
         assertThat(draft.get("state").asText()).isEqualTo("AWAITING_CONFIRM");
@@ -248,5 +250,52 @@ class AgentApiTest {
         call("/api/drafts/d-nope/confirm", "{\"sessionId\":\"" + s + "\",\"hash\":\"abc\"}", 404);
         call("/api/drafts/d-nope/confirm", "{\"sessionId\":\"" + s + "\"}", 400);
         assertThat(mvc.perform(get("/api/audit")).andReturn().getResponse().getStatus()).isEqualTo(400);
+    }
+
+    /** Ревью, п.1: фразы, начинающиеся с «да/давай/ок», не подписывают висящий черновик. */
+    @Test
+    void ambiguousYesNeverSignsPendingDraft() throws Exception {
+        String s = UUID.randomUUID().toString();
+        String firstDraftId = chat(s, "повтори последний платёж астре").get("draft").get("id").asText();
+
+        JsonNode partial = chat(s, "Да, только сумму поставь 300");
+        assertThat(partial.get("kind").asText()).isEqualTo("CLARIFICATION");
+        assertThat(partial.get("reply").asText()).contains("ждёт подтверждения").contains("ничего не отправлено");
+        assertThat(partial.get("draft").get("state").asText()).isEqualTo("AWAITING_CONFIRM");
+
+        assertThat(chat(s, "Ок, а почему такая сумма?").get("kind").asText()).isEqualTo("ANSWER");
+
+        JsonNode other = chat(s, "Давай повторим платёж белтехсервису");
+        assertThat(other.get("kind").asText()).isEqualTo("DRAFT");
+        assertThat(other.get("draft").get("id").asText()).isNotEqualTo(firstDraftId);
+        assertThat(other.get("reply").asText()).contains("Белтехсервис");
+
+        JsonNode no = chat(s, "Да нет, не надо");
+        assertThat(no.get("reply").asText()).isEqualTo("Операция отменена, в банк ничего не отправлено.");
+
+        assertThat(writes(s)).isEmpty();
+        assertThat(audit.forSession(s)).noneMatch(e -> e.type() == AuditType.CONFIRMATION_GRANTED);
+    }
+
+    /** Ревью, п.6 и п.11. */
+    @Test
+    void sessionAndInputValidation() throws Exception {
+        call("/api/chat", "{\"sessionId\":\"not-a-uuid\",\"text\":\"да\"}", 400);
+        call("/api/chat", mapper.writeValueAsString(
+                new AgentController.ChatRequest(UUID.randomUUID().toString(), "а".repeat(1001))), 400);
+
+        // confirm / reject по несуществующей сессии: 404, сессия не создаётся
+        String ghost = UUID.randomUUID().toString();
+        JsonNode r = call("/api/drafts/d-1/confirm", "{\"sessionId\":\"" + ghost + "\",\"hash\":\"abc\"}", 404);
+        assertThat(r.get("reply").asText()).contains("Сессия не найдена");
+        call("/api/drafts/d-1/reject", "{\"sessionId\":\"" + ghost + "\"}", 404);
+        assertThat(audit.forSession(ghost)).isEmpty();
+
+        // битый запрос от UI — 4xx, а не 200 «внутренняя ошибка»
+        int unsupported = mvc.perform(post("/api/chat").contentType(MediaType.TEXT_PLAIN).content("да"))
+                .andReturn().getResponse().getStatus();
+        assertThat(unsupported).isEqualTo(415);
+        assertThat(mvc.perform(get("/api/audit").param("sessionId", "x")).andReturn().getResponse().getStatus())
+                .isEqualTo(400);
     }
 }

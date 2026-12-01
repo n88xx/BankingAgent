@@ -37,9 +37,30 @@ class FallbackParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"да", "Да, отправляй", "подтверждаю", "ок", "OK", "давай"})
+    @ValueSource(strings = {"да", "Да!", " да. ", "подтверждаю", "Подтверждаю отправку", "ок", "OK", "отправляй"})
     void confirm(String text) {
         assertThat(parser.parse(text).intent()).isEqualTo(Intent.CONFIRM);
+        assertThat(FallbackParser.isExplicitConfirmation(text)).isTrue();
+    }
+
+    /** Ревью, п.1: по любой из этих фраз раньше подписывался висящий черновик. */
+    @ParameterizedTest
+    @ValueSource(strings = {"Давай повторим платёж Ромашке", "Да нет, не надо", "Да, только сумму поставь 300",
+            "Ок, а почему такая сумма?", "Да, отправляй", "давай", "да но потом", "повтори и сразу подтверди"})
+    void phrasesStartingWithYesAreNotConfirmation(String text) {
+        assertThat(parser.parse(text).intent()).isNotEqualTo(Intent.CONFIRM);
+        assertThat(FallbackParser.isExplicitConfirmation(text)).isFalse();
+    }
+
+    @Test
+    void reviewPhrasesGetTheirRealIntent() {
+        assertThat(parser.parse("Да нет, не надо").intent()).isEqualTo(Intent.REJECT);
+        ParsedRequest repeat = parser.parse("Давай повторим платёж Ромашке");
+        assertThat(repeat.intent()).isEqualTo(Intent.REPEAT_PAYMENT);
+        assertThat(repeat.counterparty()).isEqualTo("Ромашке");
+        assertThat(parser.parse("Ок, а почему такая сумма?").intent()).isEqualTo(Intent.EXPLAIN);
+        assertThat(parser.parse("почему не повторил платёж?").intent()).isEqualTo(Intent.EXPLAIN);
+        assertThat(parser.parse("Да, только сумму поставь 300").intent()).isEqualTo(Intent.UNKNOWN);
     }
 
     @ParameterizedTest

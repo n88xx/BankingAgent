@@ -13,7 +13,10 @@ import java.nio.file.Path;
 public final class TestBankData {
 
     public static final long CLIENT = 2000000020L;
-    public static final String PAYER = "BY13NBRB36000000000000000000";
+    public static final String PAYER = "BY58NBRB36000000000000000000";
+    /** Валидные IBAN (mod 97), совпадают со справочником контрагентов. */
+    public static final String ASTRA_ACCOUNT = "BY45BPSB30120000000000000000";
+    public static final String BELTECH_ACCOUNT = "BY18BPSB30120000000000000001";
 
     private TestBankData() {
     }
@@ -42,21 +45,27 @@ public final class TestBankData {
                 """);
         file(dir, "counterparties/2000000020.json", """
                 [ { "counterparty_id": "cp-1", "name": "ООО \\"АСТРА\\"", "unp": "191111111",
-                    "account": "BY20BPSB30120000000000000000", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
+                    "account": "BY45BPSB30120000000000000000", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
                   { "counterparty_id": "cp-2", "name": "УП Белтехсервис", "unp": "192222222",
-                    "account": "BY30BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" } ]
+                    "account": "BY18BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" } ]
                 """);
         file(dir, "documents/2000000020.json", "[" + String.join(",",
-                doc(20095190, "105", "01.10.2026", "3000.00", "ООО \\\"АСТРА\\\"", "191111111"),
-                doc(20095191, "112", "10.11.2026", "5000.00", "ООО \\\"АСТРА\\\"", "191111111"),
-                doc(20095192, "118", "20.11.2026", "700.00", "УП Белтехсервис", "192222222"))
+                doc(20095190, "105", "01.10.2026", "3000.00", "ООО \\\"АСТРА\\\"", "191111111", ASTRA_ACCOUNT),
+                doc(20095191, "112", "10.11.2026", "5000.00", "ООО \\\"АСТРА\\\"", "191111111", ASTRA_ACCOUNT),
+                doc(20095192, "118", "20.11.2026", "700.00", "УП Белтехсервис", "192222222", BELTECH_ACCOUNT))
                 + "]");
     }
 
-    private static String doc(long id, String number, String date, String amount, String contragent, String unp) {
+    public static String doc(long id, String number, String date, String amount, String contragent, String unp,
+                             String account) {
+        return doc(id, number, date, amount, contragent, unp, account, 17041, "Исполнен");
+    }
+
+    public static String doc(long id, String number, String date, String amount, String contragent, String unp,
+                             String account, int statusId, String statusName) {
         return """
                 { "id": %d, "docType": "PAYDOCBY", "isFavorite": false, "customerCreatorId": 30700047,
-                  "status": { "id": 17041, "name": "Исполнен" },
+                  "status": { "id": %d, "name": "%s" },
                   "attributes": [
                     { "enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": "%s" },
                     { "enumName": "COMMON_COLUMNS_DOC_DATE", "value": "%s" },
@@ -65,13 +74,18 @@ public final class TestBankData {
                     { "enumName": "COMMON_COLUMNS_CUSTOMER_UNP", "value": "190000001" },
                     { "enumName": "COMMON_COLUMNS_CONTRAGENT", "value": "%s" },
                     { "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": "BY20BPSB30120000000000000000" },
+                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": "%s" },
                     { "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": "BPSBBY2X" },
                     { "enumName": "CONTRAGENT_BANK_NAME", "value": "ОАО \\"БПС-Сбербанк\\"" },
                     { "enumName": "PAYMENT_PURPOSE", "value": "Оплата по договору" },
                     { "enumName": "COMMON_COLUMNS_DOC_REFERENCE", "value": "REF-%d" },
                     { "enumName": "COMMON_COLUMNS_DATE_EXECUTION", "value": "%s 12:00:00" } ] }
-                """.formatted(id, number, date, amount, PAYER, contragent, unp, id, date);
+                """.formatted(id, statusId, statusName, number, date, amount, PAYER, contragent, unp, account, id, date);
+    }
+
+    /** Заменить документы клиента своими (строки из doc(...)). */
+    public static void writeDocuments(Path dir, String... docs) {
+        file(dir, "documents/2000000020.json", "[" + String.join(",", docs) + "]");
     }
 
     private static void file(Path dir, String relative, String json) {

@@ -116,9 +116,14 @@ public class HttpBankClient implements BankClient {
             return response.getBody().id();
         }
         URI location = response.getHeaders().getLocation();
-        if (location != null) {
+        if (location != null && location.getPath() != null) {
             String path = location.getPath();
-            return Long.parseLong(path.substring(path.lastIndexOf('/') + 1));
+            try {
+                return Long.parseLong(path.substring(path.lastIndexOf('/') + 1));
+            } catch (NumberFormatException e) {
+                // документ создан, но id не разобрать: это «результат неизвестен», а не внутренняя ошибка
+                throw new BankApiException(0, "Банк создал документ, но его id не удалось разобрать");
+            }
         }
         throw new BankApiException(0, "Банк создал документ, но не вернул его id");
     }

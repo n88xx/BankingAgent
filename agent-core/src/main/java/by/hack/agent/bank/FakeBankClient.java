@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -56,8 +57,15 @@ public class FakeBankClient implements BankClient {
     private final Map<Integer, StatusDto> statuses = new ConcurrentHashMap<>();
     /** clientId → документы в порядке файла. Изменения под общим локом (см. synchronized методы). */
     private final Map<Long, List<DocumentDto>> documents = new ConcurrentHashMap<>();
+    private final Clock clock;
 
     public FakeBankClient(ObjectMapper mapper, Path dataDir) {
+        this(mapper, dataDir, Clock.systemUTC());
+    }
+
+    /** clock — для COMMON_COLUMNS_DATE_RECEIVED при sign (детерминированные тесты). */
+    public FakeBankClient(ObjectMapper mapper, Path dataDir, Clock clock) {
+        this.clock = clock;
         load(mapper, dataDir);
     }
 
@@ -238,7 +246,7 @@ public class FakeBankClient implements BankClient {
         }
         List<AttributeDto> attrs = new ArrayList<>(doc.attributes() == null ? List.of() : doc.attributes());
         attrs.removeIf(a -> "COMMON_COLUMNS_DATE_RECEIVED".equals(a.enumName()));
-        attrs.add(new AttributeDto("COMMON_COLUMNS_DATE_RECEIVED", LocalDateTime.now(MINSK).format(DATE_TIME)));
+        attrs.add(new AttributeDto("COMMON_COLUMNS_DATE_RECEIVED", LocalDateTime.now(clock.withZone(MINSK)).format(DATE_TIME)));
         return replace(clientId, doc, attrs, status(STATUS_ACCEPTED));
     }
 

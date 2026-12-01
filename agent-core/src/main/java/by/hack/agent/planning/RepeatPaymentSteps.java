@@ -7,6 +7,7 @@ import by.hack.agent.bank.WriteGuard;
 import by.hack.agent.bank.dto.BalanceDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
+import by.hack.agent.draft.DocNumberAllocator;
 import by.hack.agent.draft.DraftBuilder;
 import by.hack.agent.draft.DraftField;
 import by.hack.agent.draft.FieldSource;
@@ -17,6 +18,7 @@ import by.hack.agent.execution.StepResult;
 import by.hack.agent.nlu.CounterpartyMatch;
 import by.hack.agent.nlu.CounterpartyResolver;
 import by.hack.agent.trace.Trace;
+import by.hack.agent.validation.DraftValidator;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -48,15 +50,23 @@ class RepeatPaymentSteps {
     private static final DateTimeFormatter DOC_DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 10;
+    private static final int STATUS_DRAFT = 17001;
+    private static final int STATUS_READY_TO_SIGN = 17010;
+    private static final int STATUS_REJECTED = 17050;
 
     private final BankClient bank;
     private final CounterpartyResolver resolver;
     private final DraftBuilder draftBuilder;
+    private final DraftValidator draftValidator;
+    private final DocNumberAllocator docNumbers;
 
-    RepeatPaymentSteps(BankClient bank, CounterpartyResolver resolver, DraftBuilder draftBuilder) {
+    RepeatPaymentSteps(BankClient bank, CounterpartyResolver resolver, DraftBuilder draftBuilder,
+                       DraftValidator draftValidator, DocNumberAllocator docNumbers) {
         this.bank = bank;
         this.resolver = resolver;
         this.draftBuilder = draftBuilder;
+        this.draftValidator = draftValidator;
+        this.docNumbers = docNumbers;
     }
 
     List<Step> steps() {
@@ -110,25 +120,35 @@ class RepeatPaymentSteps {
     // ------------------------------------------------------------------ 2
     private StepResult findLastPayment(ExecutionContext ctx) {
         CounterpartyDto cp = ctx.counterparty();
-        List<DocumentDto> payments = loadAllPayments(ctx.clientId());
+        List<DocumentDto> payments = loadAllPayments(ctx);
         ctx.setPayments(payments);
 
         List<DocumentDto> toCounterparty = payments.stream().filter(d -> isTo(d, cp)).toList();
+        // база для повтора — только платёж, который банк принял или исполнил (не черновик, не отклонённый)
+        List<DocumentDto> usable = toCounterparty.stream().filter(RepeatPaymentSteps::isAcceptedPayment).toList();
         ctx.trace().fact("Платёжных документов клиента: " + payments.size()
-                        + ", из них в адрес " + cp.name() + ": " + toCounterparty.size(),
+                        + ", из них в адрес " + cp.name() + ": " + toCounterparty.size()
+                        + ", принятых или исполненных: " + usable.size(),
                 "агент: GET " + documentsPath(ctx) + "?docType=PAYDOCBY, фильтр по "
-                        + CONTRAGENT_UNP + " / " + CONTRAGENT + " выполнил агент (в API такого фильтра нет)");
-        if (toCounterparty.isEmpty()) {
-            ctx.trace().gap("В истории нет платежей в адрес " + cp.name());
+                        + CONTRAGENT_UNP + " / " + CONTRAGENT + " и status.id выполнил агент (в API фильтра по контрагенту нет)");
+        if (usable.isEmpty()) {
+            ctx.trace().gap(toCounterparty.isEmpty()
+                    ? "В истории нет платежей в адрес " + cp.name()
+                    : "Есть документы в адрес " + cp.name() + ", но ни один не принят и не исполнен банком");
             ctx.suggest("Создать новый платёж " + cp.name());
-            return StepResult.empty("Не нашёл ни одного платежа в адрес " + cp.name() + ", повторять нечего.");
+            return StepResult.empty("Не нашёл ни одного принятого или исполненного платежа в адрес " + cp.name()
+                    + ", повторять нечего.");
         }
 
-        DocumentDto last = toCounterparty.stream()
-                .max(Comparator.comparing((DocumentDto d) -> docDate(d), Comparator.nullsFirst(Comparator.naturalOrder()))
-                        .thenComparingLong(DocumentDto::id))
-                .orElseThrow();
+        Comparator<DocumentDto> byDate = Comparator
+                .comparing((DocumentDto d) -> docDate(d), Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparingLong(DocumentDto::id);
+        DocumentDto last = usable.stream().max(byDate).orElseThrow();
         ctx.setLastDocument(last);
+        toCounterparty.stream()
+                .filter(d -> !isAcceptedPayment(d) && byDate.compare(d, last) > 0)
+                .forEach(d -> ctx.trace().assumption("Более поздний документ " + d.id() + " в статусе «"
+                        + statusName(d) + "» не взят за основу: повторяем только принятые банком платежи"));
 
         String src = "GET " + documentsPath(ctx) + " → документ " + last.id() + ", ";
         ctx.trace().fact("Последний платёж " + cp.name() + ": документ № " + nvl(last.attribute(DOC_NUMBER))
@@ -136,9 +156,6 @@ class RepeatPaymentSteps {
                 src + DOC_NUMBER + ", " + DOC_DATE + ", " + AMOUNT);
         if (last.status() != null) {
             ctx.trace().fact("Статус этого платежа: " + last.status().name(), src + "status.name");
-            if (last.status().id() == 17050) {
-                ctx.trace().gap("Последний платёж " + cp.name() + " был отклонён банком — проверьте реквизиты");
-            }
         }
         if (docDate(last) == null) {
             ctx.trace().assumption("У документа " + last.id() + " нет корректной даты; выбран по номеру в системе");
@@ -146,24 +163,35 @@ class RepeatPaymentSteps {
         return StepResult.ok();
     }
 
-    private List<DocumentDto> loadAllPayments(long clientId) {
+    private List<DocumentDto> loadAllPayments(ExecutionContext ctx) {
         List<DocumentDto> all = new ArrayList<>();
         for (int page = 0; page < MAX_PAGES; page++) {
-            List<DocumentDto> batch = bank.getDocuments(clientId,
+            List<DocumentDto> batch = bank.getDocuments(ctx.clientId(),
                     new DocumentFilter("PAYDOCBY", null, null, null, null, PAGE_SIZE, page * PAGE_SIZE));
             all.addAll(batch);
             if (batch.size() < PAGE_SIZE) {
-                break;
+                return all;
             }
         }
+        ctx.trace().gap("Прочитаны только первые " + all.size() + " документов: более поздние платежи могли не попасть "
+                + "в выборку, «последний» платёж и номер документа могут быть неточными");
         return all;
     }
 
-    /** Документ в адрес контрагента: совпал УНП получателя, а без УНП — нормализованное название. */
+    private static boolean isAcceptedPayment(DocumentDto d) {
+        int status = d.status() == null ? -1 : d.status().id();
+        return status != STATUS_DRAFT && status != STATUS_READY_TO_SIGN && status != STATUS_REJECTED;
+    }
+
+    /**
+     * Документ в адрес контрагента: совпал УНП получателя ИЛИ нормализованное название. Только УНП нельзя:
+     * в данных банка УНП в документах и в справочнике расходятся (PLAN.md раздел 6) — расхождение покажет
+     * DraftValidator предупреждением у поля.
+     */
     private static boolean isTo(DocumentDto d, CounterpartyDto cp) {
         String unp = d.attribute(CONTRAGENT_UNP);
-        if (unp != null && !unp.isBlank() && cp.unp() != null) {
-            return unp.trim().equals(cp.unp().trim());
+        if (unp != null && cp.unp() != null && unp.trim().equals(cp.unp().trim())) {
+            return true;
         }
         String name = CounterpartyResolver.normalize(d.attribute(CONTRAGENT));
         return !name.isEmpty() && name.equals(CounterpartyResolver.normalize(cp.name()));
@@ -172,8 +200,10 @@ class RepeatPaymentSteps {
     // ------------------------------------------------------------------ 3
     private StepResult buildDraft(ExecutionContext ctx) {
         DocumentDto last = ctx.lastDocument();
-        PaymentDraft draft = draftBuilder.fromDocument(last, ctx.today(), DraftBuilder.nextDocNumber(ctx.payments()));
+        PaymentDraft draft = draftBuilder.fromDocument(last, ctx.today(),
+                docNumbers.next(ctx.clientId(), ctx.payments()));
         ctx.setDraft(draft);
+        draftValidator.validate(draft, ctx.counterparty(), ctx.trace());
 
         Trace t = ctx.trace();
         t.assumption("Повторяем платёж документа " + last.id() + " с теми же реквизитами и суммой");
@@ -227,10 +257,13 @@ class RepeatPaymentSteps {
     // ------------------------------------------------------------------ 5
     private StepResult waitConfirmation(ExecutionContext ctx) {
         PaymentDraft draft = ctx.draft();
-        if (draft.hasMissing()) {
-            String missing = draft.fields().stream().filter(f -> f.source() == FieldSource.MISSING)
-                    .map(DraftField::label).collect(Collectors.joining(", "));
-            return StepResult.empty("Черновик неполный, отправлять его нельзя. Не хватает: " + missing + ".");
+        List<String> problems = new ArrayList<>(draft.blockingErrors());
+        draft.fields().stream().filter(f -> f.source() == FieldSource.MISSING)
+                .forEach(f -> problems.add(f.label() + ": нужно заполнить"));
+        if (!problems.isEmpty()) {
+            // «ошибка не покидает клиента»: подтверждение не запрашивается, в банк ничего не уходит
+            return StepResult.empty("Черновик не прошёл проверку, отправлять его нельзя. "
+                    + String.join("; ", problems) + ". В банк ничего не отправлено.");
         }
         return StepResult.waitConfirm();
     }
@@ -238,24 +271,53 @@ class RepeatPaymentSteps {
     // ------------------------------------------------------------------ 6–8 (изменяющие, только после CONFIRMED)
     private StepResult createDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
-        long id = bank.createDocument(ctx.clientId(), ctx.draft());
-        ctx.setCreatedDocumentId(id);
-        ctx.trace().fact("В банке создан документ id=" + id + " (статус «Черновик»)",
-                "POST " + documentsPath(ctx) + " → id");
-        return StepResult.ok();
+        return write(ctx, CREATE_DOCUMENT, "документ мог быть создан", () -> {
+            long id = bank.createDocument(ctx.clientId(), ctx.draft());
+            ctx.setCreatedDocumentId(id);
+            ctx.trace().fact("В банке создан документ id=" + id + " (статус «Черновик»)",
+                    "POST " + documentsPath(ctx) + " → id");
+            return StepResult.ok();
+        });
     }
 
     private StepResult fillDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
-        DocumentDto patched = bank.patchDocument(ctx.clientId(), ctx.createdDocumentId(), ctx.draft());
-        ctx.trace().fact("Реквизиты документа заполнены (" + ctx.draft().toAttributes().size() + " полей), статус «"
-                        + statusName(patched) + "»",
-                "PATCH " + documentsPath(ctx) + "/" + ctx.createdDocumentId() + " → status.name");
-        return StepResult.ok();
+        return write(ctx, FILL_DOCUMENT, "реквизиты могли быть сохранены", () -> {
+            DocumentDto patched = bank.patchDocument(ctx.clientId(), ctx.createdDocumentId(), ctx.draft());
+            ctx.trace().fact("Реквизиты документа заполнены (" + ctx.draft().toAttributes().size()
+                            + " полей), статус «" + statusName(patched) + "»",
+                    "PATCH " + documentsPath(ctx) + "/" + ctx.createdDocumentId() + " → status.name");
+            return StepResult.ok();
+        });
     }
 
     private StepResult signDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
+        return write(ctx, SIGN_DOCUMENT, "документ мог быть подписан и принят банком", () -> signAndRecord(ctx));
+    }
+
+    /**
+     * Изменяющий вызов. Таймаут, обрыв или 5xx НЕ означают, что банк ничего не сделал: запрос мог быть
+     * выполнен, а ответ потерян. Такой исход — «результат неизвестен» (пробел в трассе), а не «не отправлено»;
+     * повтор не предлагается — он может создать второй платёж. 4xx — банк явно отказал, это обычная ошибка.
+     */
+    private static StepResult write(ExecutionContext ctx, String step, String mayHaveHappened,
+                                    java.util.function.Supplier<StepResult> call) {
+        try {
+            return call.get();
+        } catch (BankApiException e) {
+            if (e.status() != 0 && e.status() < 500) {
+                throw e;
+            }
+            ctx.setWriteOutcomeUnknown(step);
+            ctx.trace().gap("Результат шага «" + step + "» неизвестен: " + mayHaveHappened
+                    + ", но банк этого не подтвердил (" + (e.status() == 0 ? e.getMessage() : "ошибка " + e.status())
+                    + "). Повторная отправка может создать второй платёж — сначала проверьте статус документа");
+            return StepResult.failed("Банк не подтвердил результат шага «" + step + "»");
+        }
+    }
+
+    private StepResult signAndRecord(ExecutionContext ctx) {
         DocumentDto signed = bank.sign(ctx.clientId(), ctx.createdDocumentId(), ctx.draft());
         ctx.setSignedDocument(signed);
         String src = "POST " + documentsPath(ctx) + "/" + ctx.createdDocumentId() + "/sign → ";

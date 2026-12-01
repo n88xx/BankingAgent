@@ -84,6 +84,14 @@ public class ResponseComposer {
         return AgentResponse.simple(Kind.CLARIFICATION, reply, List.of(EXAMPLE));
     }
 
+    /** Сообщение не понято (или «да, но…»), а черновик ждёт: ничего не подписываем, объясняем, как подтвердить. */
+    public AgentResponse pendingDraftHint(ExecutionContext ctx, long timeoutSeconds) {
+        String reply = "Черновик платежа ждёт подтверждения, в банк пока ничего не отправлено. "
+                + "Чтобы отправить его без изменений, нажмите «Подписать и отправить» или напишите отдельным сообщением «да». "
+                + "Чтобы отменить — «нет». Менять реквизиты в черновике я пока не умею: отмените его и сформулируйте запрос заново.";
+        return build(ctx, Kind.CLARIFICATION, reply);
+    }
+
     public AgentResponse nothingToConfirm(Intent intent) {
         String reply = intent == Intent.CONFIRM
                 ? "Нет черновика, который ждёт подтверждения. В банк ничего не отправлено."
@@ -107,12 +115,14 @@ public class ResponseComposer {
         CounterpartyDto cp = ctx.counterparty();
         DocumentDto last = ctx.lastDocument();
         PaymentDraft draft = ctx.draft();
-        StringBuilder sb = new StringBuilder("Нашёл последний платёж ")
-                .append(cp.name()).append(" от ").append(nvl(last.attribute(DOC_DATE)))
-                .append(" на ").append(nvl(last.attribute(AMOUNT))).append(" BYN. ")
-                .append("Подготовил черновик на ").append(nvl(draft.value(AMOUNT)))
-                .append(" BYN — проверьте реквизиты и подтвердите отправку (черновик действует ")
-                .append(timeoutSeconds).append(" с).");
+        // первая фраза — формулировка из ТЗ п. 5.1.6
+        StringBuilder sb = new StringBuilder("Черновик платежа подготовлен. Подтвердите отправку. ")
+                .append("Основа — последний платёж ").append(cp.name()).append(" от ")
+                .append(nvl(last.attribute(DOC_DATE))).append(" на ").append(nvl(last.attribute(AMOUNT)))
+                .append(" BYN. Проверьте реквизиты: сумма ").append(nvl(draft.value(AMOUNT)))
+                .append(" BYN, получатель ").append(nvl(draft.value(CONTRAGENT)))
+                .append(", назначение «").append(nvl(draft.value(PAYMENT_PURPOSE)))
+                .append("». Черновик действует ").append(timeoutSeconds).append(" с.");
         if (!ctx.trace().gaps().isEmpty()) {
             sb.append(" Обратите внимание: ").append(String.join("; ", ctx.trace().gaps())).append('.');
         }
@@ -139,6 +149,13 @@ public class ResponseComposer {
         String step = ctx.steps().stream().filter(s -> s.status() == StepStatus.FAILED)
                 .map(StepView::title).findFirst().orElse("?");
         String what = ctx.message() == null ? "" : " " + ctx.message().replaceAll("[.\\s]+$", "") + ".";
+        if (ctx.writeOutcomeUnknown() != null) {
+            // красная линия 3: не утверждаем ни «отправлено», ни «не отправлено»
+            String doc = ctx.createdDocumentId() == null ? "" : " (документ id=" + ctx.createdDocumentId() + ")";
+            return "Банк не подтвердил результат шага «" + ctx.writeOutcomeUnknown() + "»" + doc
+                    + ": ответ не пришёл или пришёл с ошибкой сервера. Результат неизвестен — банк мог выполнить операцию. "
+                    + "Не отправляйте платёж повторно, чтобы не создать дубль: сначала проверьте статус документа в банке.";
+        }
         if (ctx.createdDocumentId() != null) {
             return "Не удалось выполнить шаг «" + step + "»." + what
                     + " Документ id=" + ctx.createdDocumentId() + " создан в банке, но не подписан и не отправлен. "
@@ -164,7 +181,8 @@ public class ResponseComposer {
     private static AgentResponse build(ExecutionContext ctx, Kind kind, String reply) {
         Trace t = ctx.trace();
         List<String> suggestions = kind == Kind.RESULT ? new ArrayList<>() : new ArrayList<>(ctx.suggestions());
-        if (kind == Kind.ERROR && suggestions.isEmpty()) {
+        // при неизвестном результате записи не подсказываем «повтори платёж»: это путь к дублю
+        if (kind == Kind.ERROR && suggestions.isEmpty() && ctx.writeOutcomeUnknown() == null) {
             suggestions.add(EXAMPLE);
         }
         return new AgentResponse(

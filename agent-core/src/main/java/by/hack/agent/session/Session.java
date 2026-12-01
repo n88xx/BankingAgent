@@ -6,6 +6,8 @@ import by.hack.agent.execution.ExecutionContext;
 import by.hack.agent.execution.ExecutionOutcome;
 import by.hack.agent.trace.Trace;
 
+import java.time.Instant;
+
 /**
  * Сессия диалога. Хранит контекст последнего выполненного плана: из него берутся активный черновик
  * (для подтверждения) и последняя трасса (для «почему?»).
@@ -16,9 +18,18 @@ public class Session {
     private final String id;
     private final Object lock = new Object();
     private ExecutionContext context;
+    private volatile Instant lastActivity = Instant.EPOCH;
 
     public Session(String id) {
         this.id = id;
+    }
+
+    void touch(Instant now) {
+        lastActivity = now;
+    }
+
+    public Instant lastActivity() {
+        return lastActivity;
     }
 
     public String id() {

@@ -1,13 +1,16 @@
 package by.hack.agent.planning;
 
 import by.hack.agent.TestBankData;
+import by.hack.agent.bank.BankApiException;
 import by.hack.agent.bank.BankClient;
 import by.hack.agent.bank.FakeBankClient;
 import by.hack.agent.bank.dto.BalanceDto;
 import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
+import by.hack.agent.draft.DocNumberAllocator;
 import by.hack.agent.draft.DraftBuilder;
+import by.hack.agent.validation.DraftValidator;
 import by.hack.agent.draft.FieldSource;
 import by.hack.agent.draft.PaymentDraft;
 import by.hack.agent.execution.ExecutionContext;
@@ -18,6 +21,8 @@ import by.hack.agent.execution.StepView;
 import by.hack.agent.nlu.CounterpartyResolver;
 import by.hack.agent.nlu.FallbackParser;
 import by.hack.agent.nlu.Intent;
+import by.hack.agent.response.AgentResponse;
+import by.hack.agent.response.ResponseComposer;
 import by.hack.agent.trace.Trace;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,7 +60,8 @@ class RepeatPaymentPlanTest {
     private void writeData(String balance) {
         TestBankData.write(dataDir, balance);
         bank = new RecordingBank(new FakeBankClient(Jackson2ObjectMapperBuilder.json().build(), dataDir));
-        planner = new Planner(bank, new CounterpartyResolver(), new DraftBuilder());
+        planner = new Planner(bank, new CounterpartyResolver(), new DraftBuilder(), new DraftValidator(),
+                new DocNumberAllocator());
     }
 
     private ExecutionContext start(String text) {
@@ -159,6 +165,126 @@ class RepeatPaymentPlanTest {
         assertThat(ctx.draft().field(AMOUNT).error()).contains("1000.00");
     }
 
+    // ------------------------------------------------------------------ регрессия по ревью
+
+    private void withDocuments(String... docs) {
+        TestBankData.writeDocuments(dataDir, docs);
+        bank = new RecordingBank(new FakeBankClient(Jackson2ObjectMapperBuilder.json().build(), dataDir));
+        planner = new Planner(bank, new CounterpartyResolver(), new DraftBuilder(), new DraftValidator(),
+                new DocNumberAllocator());
+    }
+
+    private static final String ASTRA = "ООО \\\"АСТРА\\\"";
+
+    /** Ревью, п.3: контрагент сменил счёт — старый документ не должен отправить деньги на старый счёт. */
+    @Test
+    void recipientAccountDifferentFromDirectoryBlocksDraft() {
+        withDocuments(TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "191111111", TestBankData.BELTECH_ACCOUNT));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.message()).contains("не прошёл проверку").contains("ничего не отправлено");
+        assertThat(ctx.draft().field(CONTRAGENT_ACCOUNT).error()).contains("отличается от справочника");
+        assertThat(ctx.draft().blockingErrors()).isNotEmpty();
+        assertThat(statuses(ctx).get(4)).isEqualTo(FAILED);
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void invalidRecipientIbanBlocksDraft() {
+        withDocuments(TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "191111111",
+                "BY20BPSB30120000000000000000"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.draft().field(CONTRAGENT_ACCOUNT).error()).contains("контрольные разряды");
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void invalidAmountInSourceDocumentBlocksDraft() {
+        withDocuments(TestBankData.doc(1, "1", "10.11.2026", "-500", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.draft().field(AMOUNT).error()).contains("положительным");
+    }
+
+    /** PLAN.md разд. 6: УНП АСТРА в документах и в справочнике разный — платёж всё равно находится, с предупреждением. */
+    @Test
+    void unpMismatchStillFindsPaymentWithWarning() {
+        withDocuments(TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "200000100", TestBankData.ASTRA_ACCOUNT));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
+        assertThat(ctx.draft().field(CONTRAGENT_UNP).error()).startsWith("Предупреждение");
+        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("УНП"));
+    }
+
+    /** Ревью, п.9: база для повтора — только принятый / исполненный платёж. */
+    @Test
+    void laterRejectedOrDraftDocumentIsNotUsedAsBase() {
+        withDocuments(
+                TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT),
+                TestBankData.doc(2, "2", "25.11.2026", "9999.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT,
+                        17050, "Отклонен"),
+                TestBankData.doc(3, "3", "28.11.2026", "7777.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT,
+                        17001, "Черновик"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        assertThat(ctx.lastDocument().id()).isEqualTo(1L);
+        assertThat(ctx.draft().value(AMOUNT)).isEqualTo("5000.00");
+        assertThat(ctx.trace().assumptions()).anyMatch(a -> a.contains("документ 2") && a.contains("Отклонен"));
+        assertThat(ctx.trace().assumptions()).anyMatch(a -> a.contains("документ 3") && a.contains("Черновик"));
+    }
+
+    @Test
+    void onlyRejectedPaymentsMeansNothingToRepeat() {
+        withDocuments(TestBankData.doc(2, "2", "25.11.2026", "9999.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT,
+                17050, "Отклонен"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("ни один не принят"));
+    }
+
+    /** Ревью, п.2: таймаут на sign — результат неизвестен; не «не отправлено» и не совет повторить. */
+    @Test
+    void signTimeoutIsReportedAsUnknownOutcome() {
+        ExecutionContext ctx = start("повтори последний платёж астре");
+        bank.signFailure = new BankApiException(0, "Банк не ответил за 5 с или недоступен");
+        ctx.draft().confirm();
+
+        assertThat(executor.resume(ctx)).isEqualTo(ExecutionOutcome.FAILED);
+        assertThat(ctx.writeOutcomeUnknown()).isEqualTo("Подписать и отправить");
+        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("неизвестен") && g.contains("второй платёж"));
+
+        AgentResponse response = new ResponseComposer().compose(ctx, 120);
+        assertThat(response.reply()).contains("Результат неизвестен").contains("Не отправляйте платёж повторно")
+                .doesNotContain("ничего не отправлено").doesNotContain("не подписан");
+        assertThat(response.suggestions()).isEmpty();
+    }
+
+    @Test
+    void sign5xxIsAlsoUnknownButSign409IsDefiniteRefusal() {
+        ExecutionContext unknown = start("повтори последний платёж астре");
+        bank.signFailure = new BankApiException(500, "Сбой АБС");
+        unknown.draft().confirm();
+        executor.resume(unknown);
+        assertThat(unknown.writeOutcomeUnknown()).isNotNull();
+
+        ExecutionContext refused = start("повтори последний платёж астре");
+        bank.signFailure = new BankApiException(409, "Подписание запрещено");
+        refused.draft().confirm();
+        executor.resume(refused);
+        assertThat(refused.writeOutcomeUnknown()).isNull();
+        assertThat(new ResponseComposer().compose(refused, 120).reply()).contains("создан в банке, но не подписан");
+    }
+
+    /** Ревью, п.10: два параллельных черновика одного клиента не получают один номер. */
+    @Test
+    void parallelDraftsGetDistinctNumbers() {
+        ExecutionContext first = start("повтори последний платёж астре");
+        ExecutionContext second = start("повтори последний платёж астре");
+        assertThat(first.draft().value(DOC_NUMBER)).isEqualTo("119");
+        assertThat(second.draft().value(DOC_NUMBER)).isEqualTo("120");
+    }
+
     @Test
     void plannerHasNoPlanForOtherIntentsYet() {
         assertThat(planner.planFor(Intent.BALANCE)).isEmpty();
@@ -169,6 +295,8 @@ class RepeatPaymentPlanTest {
         final BankClient delegate;
         final List<String> calls = new ArrayList<>();
         final List<String> writes = new ArrayList<>();
+        /** Если задано — sign бросает это (имитация таймаута / ошибки банка). */
+        BankApiException signFailure;
 
         RecordingBank(BankClient delegate) {
             this.delegate = delegate;
@@ -213,6 +341,9 @@ class RepeatPaymentPlanTest {
         @Override
         public DocumentDto sign(long clientId, long documentId, PaymentDraft draft) {
             writes.add("sign");
+            if (signFailure != null) {
+                throw signFailure;
+            }
             return delegate.sign(clientId, documentId, draft);
         }
     }

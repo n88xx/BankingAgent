@@ -119,12 +119,22 @@ public class AuditingBankClient implements BankClient {
     private <T> T call(String method, String endpoint, PaymentDraft draft, int okStatus, Map<String, Object> request,
                        Supplier<T> action, Function<T, Map<String, Object>> resultDetails) {
         String requestId = UUID.randomUUID().toString();
+        if (!"GET".equals(method)) {
+            // след в журнале ДО обращения к банку: если процесс упадёт после sign, попытка всё равно видна;
+            // если журнал не пишется — AuditUnavailableException, банк не вызывается (fail closed)
+            Map<String, Object> details = new LinkedHashMap<>(request);
+            details.put("phase", "request");
+            audit.apiCallStrict(AuditType.API_CALL, requestId, method, endpoint, draft, details);
+        }
         RequestIdHolder.set(requestId);
         long started = System.nanoTime();
         try {
             T result = action.get();
             Map<String, Object> details = new LinkedHashMap<>(request);
             details.putAll(resultDetails.apply(result));
+            if (!"GET".equals(method)) {
+                details.put("phase", "response");
+            }
             audit.apiCall(AuditType.API_CALL, requestId, method, endpoint, okStatus, elapsedMs(started), draft, details);
             return result;
         } catch (BankApiException e) {

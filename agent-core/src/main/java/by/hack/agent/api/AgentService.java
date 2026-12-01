@@ -3,6 +3,7 @@ package by.hack.agent.api;
 import by.hack.agent.audit.AuditContext;
 import by.hack.agent.audit.AuditLogger;
 import by.hack.agent.audit.AuditType;
+import by.hack.agent.audit.AuditUnavailableException;
 import by.hack.agent.draft.ConfirmationException;
 import by.hack.agent.draft.ConfirmationService;
 import by.hack.agent.draft.DraftField;
@@ -83,16 +84,22 @@ public class AgentService {
             audit.event(AuditType.INTENT_PARSED, null, intentDetails(request, "fallback"));
 
             return switch (request.intent()) {
-                case CONFIRM -> confirmByText(session);
+                case CONFIRM -> confirmByText(session, text);
                 case REJECT -> rejectByText(session);
                 case EXPLAIN -> explain(session);
+                case UNKNOWN -> session.activeDraft() != null
+                        ? ok(composer.pendingDraftHint(session.context(), confirmation.timeoutSeconds()))
+                        : runPlan(session, request);
                 default -> runPlan(session, request);
             };
         });
     }
 
     public Reply confirm(String sessionId, String draftId, String hash) {
-        Session session = sessions.getOrCreate(sessionId);
+        Session session = sessions.find(sessionId).orElse(null);
+        if (session == null) {
+            return sessionNotFound();
+        }
         return guarded(session, () -> {
             ExecutionContext ctx = confirmation.confirm(session, draftId, hash, "button");
             return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
@@ -100,7 +107,10 @@ public class AgentService {
     }
 
     public Reply reject(String sessionId, String draftId) {
-        Session session = sessions.getOrCreate(sessionId);
+        Session session = sessions.find(sessionId).orElse(null);
+        if (session == null) {
+            return sessionNotFound();
+        }
         return guarded(session, () -> {
             ExecutionContext ctx = confirmation.reject(session, draftId, "пользователь отменил");
             return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
@@ -131,8 +141,10 @@ public class AgentService {
             if (outcome == ExecutionOutcome.WAITING_CONFIRMATION) {
                 confirmation.requestConfirmation(ctx);
             } else if (draft.state() == DraftState.AWAITING_CONFIRM) {
-                // неполный черновик подтвердить нельзя: закрываем его, чтобы UI не показал активные кнопки
+                // черновик не прошёл проверку: подтвердить его нельзя, закрываем, чтобы UI не показал активные кнопки
                 draft.reject();
+                audit.event(AuditType.CONFIRMATION_REJECTED, draft, Map.of("actor", "agent",
+                        "reason", "черновик не прошёл проверку, подтверждение не запрашивалось"));
             }
         }
         if (outcome == ExecutionOutcome.EMPTY) {
@@ -160,11 +172,19 @@ public class AgentService {
         }
     }
 
-    /** «да» в чате — явное подтверждение текущего черновика (того, что показан пользователю, с его хешем). */
-    private Reply confirmByText(Session session) {
+    /**
+     * «да» в чате — подтверждение текущего черновика (того, что показан пользователю, с его хешем).
+     * Решает код по исходному тексту, а не интент: сообщение целиком должно быть явным согласием
+     * (FallbackParser.isExplicitConfirmation). Иначе ничего не подписываем и просим подтвердить явно.
+     */
+    private Reply confirmByText(Session session, String text) {
         PaymentDraft active = session.activeDraft();
         if (active == null) {
             return ok(composer.nothingToConfirm(Intent.CONFIRM));
+        }
+        if (!FallbackParser.isExplicitConfirmation(text)) {
+            audit.event(AuditType.CLARIFICATION_ASKED, active, Map.of("reason", "confirmation_not_explicit"));
+            return ok(composer.pendingDraftHint(session.context(), confirmation.timeoutSeconds()));
         }
         ExecutionContext ctx = confirmation.confirm(session, active.id(), active.hash(), "chat");
         return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
@@ -194,12 +214,21 @@ public class AgentService {
                     return action.get();
                 } catch (ConfirmationException e) {
                     return new Reply(e.httpStatus(), composer.confirmationError(session.context(), e.getMessage()));
+                } catch (AuditUnavailableException e) {
+                    log.error("Аудит недоступен в сессии {}", session.id(), e);
+                    return ok(composer.confirmationError(session.context(), e.getMessage()
+                            + " В банк ничего не отправлено. Сообщите администратору и повторите позже."));
                 } catch (RuntimeException e) {
                     log.error("Ошибка обработки в сессии {}", session.id(), e);
                     return ok(composer.internalError());
                 }
             }
         }
+    }
+
+    private Reply sessionNotFound() {
+        return new Reply(404, composer.confirmationError(null,
+                "Сессия не найдена или устарела. В банк ничего не отправлено. Повторите запрос в чате."));
     }
 
     private static Reply ok(AgentResponse body) {

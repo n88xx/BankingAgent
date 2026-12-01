@@ -16,13 +16,22 @@ public class FallbackParser {
 
     private static final int FLAGS = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS;
 
+    /**
+     * Отказ: в начале фразы, в том числе после «да/ну» («да нет, не надо»). Отказ безопасен (в банк ничего
+     * не уходит), поэтому проверяется раньше подтверждения и может быть шире.
+     */
     private static final Pattern REJECT = Pattern.compile(
-            "^(нет|отмена|отмени|отменить|не надо|стоп)\\b", FLAGS);
+            "^(?:(?:да|ну|ой)[\\s,!.]+)?(нет|неа|отмена|отмени|отменить|не надо|не отправляй|не нужно|стоп)\\b", FLAGS);
+    /**
+     * Подтверждение: ВСЁ сообщение — короткое явное согласие. «Давай повторим платёж Ромашке»,
+     * «Да, только сумму поставь 300», «Ок, а почему такая сумма?» подтверждением НЕ являются:
+     * по ним подписался бы висящий черновик, которого пользователь в этот момент не подтверждал.
+     */
     private static final Pattern CONFIRM = Pattern.compile(
-            "^(да|подтверждаю|подтвердить|ок|ok|давай|отправляй)\\b", FLAGS);
+            "^(да|подтверждаю|подтверждаю отправку|подписываю|отправляй|ок|ok)[\\s.!]*$", FLAGS);
     private static final Pattern REPEAT = Pattern.compile("\\bповтор\\w*", FLAGS);
-    /** «почему?», «объясни», «откуда сумма» → объяснение из трассы (DoD п.3). */
-    private static final Pattern EXPLAIN = Pattern.compile("^(почему|зачем|объясни\\w*|откуда)\\b", FLAGS);
+    /** «почему?», «объясни», «ок, а почему такая сумма?» → объяснение из трассы (DoD п.3). */
+    private static final Pattern EXPLAIN = Pattern.compile("(?<!\\w)(почему|зачем|объясни\\w*|откуда)(?!\\w)", FLAGS);
 
     /**
      * Контрагент = текст после ПОСЛЕДНЕГО из слов «платёж/платеж/оплату/поставщику»
@@ -43,16 +52,29 @@ public class FallbackParser {
         if (REJECT.matcher(t).find()) {
             return ParsedRequest.of(Intent.REJECT);
         }
-        if (CONFIRM.matcher(t).find()) {
+        if (isExplicitConfirmation(t)) {
             return ParsedRequest.of(Intent.CONFIRM);
+        }
+        if (REPEAT.matcher(t).lookingAt() || (REPEAT.matcher(t).find() && !EXPLAIN.matcher(t).find())) {
+            return new ParsedRequest(Intent.REPEAT_PAYMENT, counterparty(t), null, null, null, null, null);
         }
         if (EXPLAIN.matcher(t).find()) {
             return ParsedRequest.of(Intent.EXPLAIN);
         }
-        if (REPEAT.matcher(t).find()) {
-            return new ParsedRequest(Intent.REPEAT_PAYMENT, counterparty(t), null, null, null, null, null);
-        }
         return ParsedRequest.of(Intent.UNKNOWN);
+    }
+
+    /**
+     * Является ли сообщение целиком явным подтверждением. Это проверка ИСХОДНОГО текста, её вызывает
+     * AgentService перед подтверждением в чате независимо от того, кто разбирал запрос (регулярки или LLM):
+     * интент CONFIRM от модели сам по себе запись в банк не запускает.
+     */
+    public static boolean isExplicitConfirmation(String text) {
+        if (text == null) {
+            return false;
+        }
+        String t = text.strip();
+        return !REJECT.matcher(t).find() && CONFIRM.matcher(t).matches();
     }
 
     private static String counterparty(String text) {

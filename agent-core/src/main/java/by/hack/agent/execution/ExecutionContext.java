@@ -39,6 +39,8 @@ public class ExecutionContext {
     private BalanceDto balance;
     private Long createdDocumentId;
     private DocumentDto signedDocument;
+    /** Название изменяющего шага, результат которого неизвестен (таймаут / 5xx): банк мог его выполнить. */
+    private String writeOutcomeUnknown;
 
     public ExecutionContext(long clientId, ParsedRequest request, LocalDate today) {
         this.clientId = clientId;
@@ -176,5 +178,13 @@ public class ExecutionContext {
 
     public void setSignedDocument(DocumentDto signedDocument) {
         this.signedDocument = signedDocument;
+    }
+
+    public String writeOutcomeUnknown() {
+        return writeOutcomeUnknown;
+    }
+
+    public void setWriteOutcomeUnknown(String stepTitle) {
+        this.writeOutcomeUnknown = stepTitle;
     }
 }

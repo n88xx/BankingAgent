@@ -40,6 +40,13 @@ class DraftHasherTest {
     }
 
     @Test
+    void allUnicodeSpacesCollapse() {
+        String narrowNbsp = String.valueOf((char) 0x202F);
+        String thin = String.valueOf((char) 0x2009);
+        assertThat(DraftHasher.normalize("Оплата" + narrowNbsp + thin + "по  договору" + NBSP)).isEqualTo("Оплата по договору");
+    }
+
+    @Test
     void unicodeIsNormalizedToNfc() {
         // «й» как одна кодовая точка и как «и» + комбинируемая бреве
         String composed = String.valueOf((char) 0x0439);

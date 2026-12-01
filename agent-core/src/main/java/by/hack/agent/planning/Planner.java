@@ -1,7 +1,9 @@
 package by.hack.agent.planning;
 
 import by.hack.agent.bank.BankClient;
+import by.hack.agent.draft.DocNumberAllocator;
 import by.hack.agent.draft.DraftBuilder;
+import by.hack.agent.validation.DraftValidator;
 import by.hack.agent.execution.Plan;
 import by.hack.agent.nlu.CounterpartyResolver;
 import by.hack.agent.nlu.Intent;
@@ -18,8 +20,9 @@ public class Planner {
 
     private final RepeatPaymentSteps repeatPayment;
 
-    public Planner(BankClient bank, CounterpartyResolver resolver, DraftBuilder draftBuilder) {
-        this.repeatPayment = new RepeatPaymentSteps(bank, resolver, draftBuilder);
+    public Planner(BankClient bank, CounterpartyResolver resolver, DraftBuilder draftBuilder,
+                   DraftValidator draftValidator, DocNumberAllocator docNumbers) {
+        this.repeatPayment = new RepeatPaymentSteps(bank, resolver, draftBuilder, draftValidator, docNumbers);
     }
 
     public Optional<Plan> planFor(Intent intent) {
