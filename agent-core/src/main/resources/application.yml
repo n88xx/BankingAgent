@@ -28,3 +28,6 @@ confirmation:
 
 audit:
   file: ../logs/audit.jsonl
+
+agent:
+  client-id: 2000000020   # демо-клиент (data/clients.json); авторизации в прототипе нет

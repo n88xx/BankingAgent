@@ -6,13 +6,11 @@ import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
 import by.hack.agent.bank.dto.StatusDto;
+import by.hack.agent.draft.PaymentDraft;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,9 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * (6.5). Поэтому код агента, работающий на fake, без изменений работает на http.
  *
  * Изменения (create/patch/sign) живут только в памяти процесса; файлы в data/ не перезаписываются.
+ * Бин создаёт BankConfig (bank.mode=fake) и оборачивает в AuditingBankClient.
  */
-@Component
-@ConditionalOnProperty(name = "bank.mode", havingValue = "fake", matchIfMissing = true)
 public class FakeBankClient implements BankClient {
 
     private static final Logger log = LoggerFactory.getLogger(FakeBankClient.class);
@@ -60,7 +57,7 @@ public class FakeBankClient implements BankClient {
     /** clientId → документы в порядке файла. Изменения под общим локом (см. synchronized методы). */
     private final Map<Long, List<DocumentDto>> documents = new ConcurrentHashMap<>();
 
-    public FakeBankClient(ObjectMapper mapper, @Value("${data.dir:../data}") Path dataDir) {
+    public FakeBankClient(ObjectMapper mapper, Path dataDir) {
         load(mapper, dataDir);
     }
 
@@ -199,20 +196,23 @@ public class FakeBankClient implements BankClient {
     // ---------------------------------------------------------------- запись (только после CONFIRMED, см. BankClient)
 
     @Override
-    public synchronized long createDocument(long clientId) {
+    public synchronized long createDocument(long clientId, PaymentDraft draft) {
+        WriteGuard.requireConfirmed(draft);
         requireClient(clientId);
         long id = documents.values().stream()
                 .flatMap(List::stream)
                 .mapToLong(DocumentDto::id)
                 .max().orElse(20_000_000L) + 1;
         DocumentDto doc = new DocumentDto(id, "PAYDOCBY", List.of(), status(STATUS_DRAFT),
-                null, clientId, "MOBILE_CLIENT", false);
+                draft.customerCreatorId(), clientId, "MOBILE_CLIENT", false);
         documents.computeIfAbsent(clientId, k -> new ArrayList<>()).add(doc);
         return id;
     }
 
     @Override
-    public synchronized DocumentDto patchDocument(long clientId, long documentId, List<AttributeDto> attributes) {
+    public synchronized DocumentDto patchDocument(long clientId, long documentId, PaymentDraft draft) {
+        WriteGuard.requireConfirmed(draft);
+        List<AttributeDto> attributes = draft.toAttributes();
         DocumentDto doc = requireDocument(clientId, documentId);
         int statusId = doc.status() == null ? STATUS_DRAFT : doc.status().id();
         if (statusId != STATUS_DRAFT && statusId != STATUS_READY_TO_SIGN) {
@@ -223,14 +223,13 @@ public class FakeBankClient implements BankClient {
         if (doc.attributes() != null) {
             doc.attributes().forEach(a -> merged.put(a.enumName(), a));
         }
-        if (attributes != null) {
-            attributes.forEach(a -> merged.put(a.enumName(), a));
-        }
+        attributes.forEach(a -> merged.put(a.enumName(), a));
         return replace(clientId, doc, new ArrayList<>(merged.values()), status(STATUS_READY_TO_SIGN));
     }
 
     @Override
-    public synchronized DocumentDto sign(long clientId, long documentId) {
+    public synchronized DocumentDto sign(long clientId, long documentId, PaymentDraft draft) {
+        WriteGuard.requireConfirmed(draft);
         DocumentDto doc = requireDocument(clientId, documentId);
         int statusId = doc.status() == null ? STATUS_DRAFT : doc.status().id();
         if (statusId != STATUS_READY_TO_SIGN) {

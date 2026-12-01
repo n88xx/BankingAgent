@@ -88,7 +88,9 @@ public class Executor {
             StepResult result = step.action().apply(ctx);
             return result == null ? StepResult.ok() : result;
         } catch (BankApiException e) {
-            return StepResult.failed("Банк ответил ошибкой (код " + e.status() + "): " + e.getMessage());
+            return StepResult.failed(e.status() > 0
+                    ? "Банк ответил ошибкой (код " + e.status() + "): " + e.getMessage()
+                    : e.getMessage());
         } catch (RuntimeException e) {
             log.error("Шаг «{}» упал", step.title(), e);
             return StepResult.failed("Внутренняя ошибка агента на шаге «" + step.title() + "»");

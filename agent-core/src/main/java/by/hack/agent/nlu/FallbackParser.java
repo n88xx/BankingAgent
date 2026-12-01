@@ -21,6 +21,8 @@ public class FallbackParser {
     private static final Pattern CONFIRM = Pattern.compile(
             "^(да|подтверждаю|подтвердить|ок|ok|давай|отправляй)\\b", FLAGS);
     private static final Pattern REPEAT = Pattern.compile("\\bповтор\\w*", FLAGS);
+    /** «почему?», «объясни», «откуда сумма» → объяснение из трассы (DoD п.3). */
+    private static final Pattern EXPLAIN = Pattern.compile("^(почему|зачем|объясни\\w*|откуда)\\b", FLAGS);
 
     /**
      * Контрагент = текст после ПОСЛЕДНЕГО из слов «платёж/платеж/оплату/поставщику»
@@ -43,6 +45,9 @@ public class FallbackParser {
         }
         if (CONFIRM.matcher(t).find()) {
             return ParsedRequest.of(Intent.CONFIRM);
+        }
+        if (EXPLAIN.matcher(t).find()) {
+            return ParsedRequest.of(Intent.EXPLAIN);
         }
         if (REPEAT.matcher(t).find()) {
             return new ParsedRequest(Intent.REPEAT_PAYMENT, counterparty(t), null, null, null, null, null);

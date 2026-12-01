@@ -3,13 +3,12 @@ package by.hack.agent.planning;
 import by.hack.agent.bank.BankApiException;
 import by.hack.agent.bank.BankClient;
 import by.hack.agent.bank.BankClient.DocumentFilter;
-import by.hack.agent.bank.dto.AttributeDto;
+import by.hack.agent.bank.WriteGuard;
 import by.hack.agent.bank.dto.BalanceDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
 import by.hack.agent.draft.DraftBuilder;
 import by.hack.agent.draft.DraftField;
-import by.hack.agent.draft.DraftState;
 import by.hack.agent.draft.FieldSource;
 import by.hack.agent.draft.PaymentDraft;
 import by.hack.agent.execution.ExecutionContext;
@@ -233,15 +232,13 @@ class RepeatPaymentSteps {
                     .map(DraftField::label).collect(Collectors.joining(", "));
             return StepResult.empty("Черновик неполный, отправлять его нельзя. Не хватает: " + missing + ".");
         }
-        ctx.suggest("Изменить сумму");
-        ctx.suggest("Выбрать другой платёж");
         return StepResult.waitConfirm();
     }
 
     // ------------------------------------------------------------------ 6–8 (изменяющие, только после CONFIRMED)
     private StepResult createDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
-        long id = bank.createDocument(ctx.clientId());
+        long id = bank.createDocument(ctx.clientId(), ctx.draft());
         ctx.setCreatedDocumentId(id);
         ctx.trace().fact("В банке создан документ id=" + id + " (статус «Черновик»)",
                 "POST " + documentsPath(ctx) + " → id");
@@ -250,12 +247,8 @@ class RepeatPaymentSteps {
 
     private StepResult fillDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
-        List<AttributeDto> attributes = ctx.draft().fields().stream()
-                .filter(f -> f.value() != null)
-                .map(f -> new AttributeDto(f.key(), f.value()))
-                .toList();
-        DocumentDto patched = bank.patchDocument(ctx.clientId(), ctx.createdDocumentId(), attributes);
-        ctx.trace().fact("Реквизиты документа заполнены (" + attributes.size() + " полей), статус «"
+        DocumentDto patched = bank.patchDocument(ctx.clientId(), ctx.createdDocumentId(), ctx.draft());
+        ctx.trace().fact("Реквизиты документа заполнены (" + ctx.draft().toAttributes().size() + " полей), статус «"
                         + statusName(patched) + "»",
                 "PATCH " + documentsPath(ctx) + "/" + ctx.createdDocumentId() + " → status.name");
         return StepResult.ok();
@@ -263,7 +256,7 @@ class RepeatPaymentSteps {
 
     private StepResult signDocument(ExecutionContext ctx) {
         requireConfirmed(ctx);
-        DocumentDto signed = bank.sign(ctx.clientId(), ctx.createdDocumentId());
+        DocumentDto signed = bank.sign(ctx.clientId(), ctx.createdDocumentId(), ctx.draft());
         ctx.setSignedDocument(signed);
         String src = "POST " + documentsPath(ctx) + "/" + ctx.createdDocumentId() + "/sign → ";
         ctx.trace().fact("Документ № " + nvl(signed.attribute(DOC_NUMBER)) + " в статусе «" + statusName(signed) + "»",
@@ -275,12 +268,9 @@ class RepeatPaymentSteps {
         return StepResult.ok();
     }
 
-    /** Вторая линия защиты (первая — Executor.resume): без CONFIRMED изменяющий вызов не делается. */
+    /** Проверка до вызова банка (дублирует Executor.resume и WriteGuard в BankClient: защита в глубину). */
     private static void requireConfirmed(ExecutionContext ctx) {
-        PaymentDraft draft = ctx.draft();
-        if (draft == null || draft.state() != DraftState.CONFIRMED) {
-            throw new IllegalStateException("Изменяющий вызов банка без подтверждённого черновика запрещён");
-        }
+        WriteGuard.requireConfirmed(ctx.draft());
     }
 
     // ------------------------------------------------------------------ вспомогательное

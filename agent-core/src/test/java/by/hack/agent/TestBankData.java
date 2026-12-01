@@ -1,0 +1,86 @@
+package by.hack.agent;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * Минимальный data/ для тестов (реальные данные от ML появятся позже): клиент 2000000020, контрагенты
+ * АСТРА и Белтехсервис, три исполненных платежа (два АСТРА, последний 10.11.2026 на 5000.00).
+ */
+public final class TestBankData {
+
+    public static final long CLIENT = 2000000020L;
+    public static final String PAYER = "BY13NBRB36000000000000000000";
+
+    private TestBankData() {
+    }
+
+    public static Path createTempDir(String balance) {
+        try {
+            Path dir = Files.createTempDirectory("agent-data");
+            write(dir, balance);
+            return dir;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public static void write(Path dir, String balance) {
+        file(dir, "clients.json", """
+                [ { "id": 2000000020, "name": "ИП Тестов Т.Т.", "unp": "190000001", "accounts": ["%s"] } ]
+                """.formatted(PAYER));
+        file(dir, "balances.json", """
+                [ { "accountNumber": "%s", "clientId": 2000000020,
+                    "currency": { "code": "933", "alphaCode": "BYN" }, "balance": "%s" } ]
+                """.formatted(PAYER, balance));
+        file(dir, "statuses.json", """
+                [ { "id": 17001, "name": "Черновик" }, { "id": 17010, "name": "Готов к подписанию" },
+                  { "id": 17020, "name": "Принят банком" }, { "id": 17041, "name": "Исполнен" } ]
+                """);
+        file(dir, "counterparties/2000000020.json", """
+                [ { "counterparty_id": "cp-1", "name": "ООО \\"АСТРА\\"", "unp": "191111111",
+                    "account": "BY20BPSB30120000000000000000", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
+                  { "counterparty_id": "cp-2", "name": "УП Белтехсервис", "unp": "192222222",
+                    "account": "BY30BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" } ]
+                """);
+        file(dir, "documents/2000000020.json", "[" + String.join(",",
+                doc(20095190, "105", "01.10.2026", "3000.00", "ООО \\\"АСТРА\\\"", "191111111"),
+                doc(20095191, "112", "10.11.2026", "5000.00", "ООО \\\"АСТРА\\\"", "191111111"),
+                doc(20095192, "118", "20.11.2026", "700.00", "УП Белтехсервис", "192222222"))
+                + "]");
+    }
+
+    private static String doc(long id, String number, String date, String amount, String contragent, String unp) {
+        return """
+                { "id": %d, "docType": "PAYDOCBY", "isFavorite": false, "customerCreatorId": 30700047,
+                  "status": { "id": 17041, "name": "Исполнен" },
+                  "attributes": [
+                    { "enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_DOC_DATE", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_AMOUNT", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_CUSTOMER_UNP", "value": "190000001" },
+                    { "enumName": "COMMON_COLUMNS_CONTRAGENT", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": "%s" },
+                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": "BY20BPSB30120000000000000000" },
+                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": "BPSBBY2X" },
+                    { "enumName": "CONTRAGENT_BANK_NAME", "value": "ОАО \\"БПС-Сбербанк\\"" },
+                    { "enumName": "PAYMENT_PURPOSE", "value": "Оплата по договору" },
+                    { "enumName": "COMMON_COLUMNS_DOC_REFERENCE", "value": "REF-%d" },
+                    { "enumName": "COMMON_COLUMNS_DATE_EXECUTION", "value": "%s 12:00:00" } ] }
+                """.formatted(id, number, date, amount, PAYER, contragent, unp, id, date);
+    }
+
+    private static void file(Path dir, String relative, String json) {
+        try {
+            Path file = dir.resolve(relative);
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, json, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+}

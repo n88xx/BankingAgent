@@ -3,6 +3,9 @@ package by.hack.agent.bank;
 import by.hack.agent.bank.BankClient.DocumentFilter;
 import by.hack.agent.bank.dto.AttributeDto;
 import by.hack.agent.bank.dto.DocumentDto;
+import by.hack.agent.draft.DraftField;
+import by.hack.agent.draft.FieldSource;
+import by.hack.agent.draft.PaymentDraft;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -116,36 +120,62 @@ class FakeBankClientTest {
                 .extracting(e -> ((BankApiException) e).status()).isEqualTo(400);
     }
 
+    private static PaymentDraft draft(boolean confirmed, AttributeDto... attrs) {
+        PaymentDraft d = new PaymentDraft("d-test", Arrays.stream(attrs)
+                .map(a -> new DraftField(a.enumName(), a.enumName(), a.value(), FieldSource.API, null)).toList(),
+                30700047L);
+        if (confirmed) {
+            d.confirm();
+        }
+        return d;
+    }
+
     @Test
     void createPatchSignFollowStatusTransitions() {
-        long id = bank.createDocument(CLIENT);
+        PaymentDraft first = draft(true,
+                new AttributeDto("COMMON_COLUMNS_AMOUNT", "5000.00"), new AttributeDto("PAYMENT_PURPOSE", "Оплата"));
+        long id = bank.createDocument(CLIENT, first);
         assertThat(id).isEqualTo(20095192L);
         assertThat(bank.documentCount(CLIENT)).isEqualTo(3);
 
         // sign из «Черновик» запрещён
-        assertThatThrownBy(() -> bank.sign(CLIENT, id))
+        assertThatThrownBy(() -> bank.sign(CLIENT, id, first))
                 .extracting(e -> ((BankApiException) e).status()).isEqualTo(409);
 
-        DocumentDto patched = bank.patchDocument(CLIENT, id, List.of(
-                new AttributeDto("COMMON_COLUMNS_AMOUNT", "5000.00"),
-                new AttributeDto("PAYMENT_PURPOSE", "Оплата")));
+        DocumentDto patched = bank.patchDocument(CLIENT, id, first);
         assertThat(patched.status().id()).isEqualTo(17010);
+        assertThat(patched.customerCreatorId()).isEqualTo(30700047L);
         // слияние по enumName: повторный PATCH заменяет значение, а не дублирует
-        patched = bank.patchDocument(CLIENT, id, List.of(new AttributeDto("COMMON_COLUMNS_AMOUNT", "4000.00")));
+        PaymentDraft second = draft(true, new AttributeDto("COMMON_COLUMNS_AMOUNT", "4000.00"));
+        patched = bank.patchDocument(CLIENT, id, second);
         assertThat(patched.attributes()).hasSize(2)
                 .contains(new AttributeDto("COMMON_COLUMNS_AMOUNT", "4000.00"));
 
-        DocumentDto signed = bank.sign(CLIENT, id);
+        DocumentDto signed = bank.sign(CLIENT, id, second);
         assertThat(signed.status().name()).isEqualTo("Принят банком");
         assertThat(signed.attributes()).anyMatch(a -> a.enumName().equals("COMMON_COLUMNS_DATE_RECEIVED")
                 && a.value().matches("\\d{2}\\.\\d{2}\\.\\d{4} \\d{2}:\\d{2}:\\d{2}"));
 
         // после подписания редактировать нельзя
-        assertThatThrownBy(() -> bank.patchDocument(CLIENT, id, List.of()))
+        assertThatThrownBy(() -> bank.patchDocument(CLIENT, id, second))
                 .hasMessageContaining("Принят банком")
                 .extracting(e -> ((BankApiException) e).status()).isEqualTo(409);
         // новый документ сразу виден в списке
         assertThat(bank.getDocuments(CLIENT, DocumentFilter.payments())).extracting(DocumentDto::id).contains(id);
+    }
+
+    /** Красная линия 2: без CONFIRMED-черновика запись невозможна, состояние банка не меняется. */
+    @Test
+    void writesWithoutConfirmedDraftAreRefused() {
+        PaymentDraft awaiting = draft(false, new AttributeDto("COMMON_COLUMNS_AMOUNT", "5000.00"));
+        assertThatThrownBy(() -> bank.createDocument(CLIENT, awaiting)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> bank.createDocument(CLIENT, null)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> bank.patchDocument(CLIENT, 20095191L, awaiting)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> bank.sign(CLIENT, 20095191L, awaiting)).isInstanceOf(IllegalStateException.class);
+        PaymentDraft rejected = draft(false);
+        rejected.reject();
+        assertThatThrownBy(() -> bank.createDocument(CLIENT, rejected)).isInstanceOf(IllegalStateException.class);
+        assertThat(bank.documentCount(CLIENT)).isEqualTo(2);
     }
 
     @Test

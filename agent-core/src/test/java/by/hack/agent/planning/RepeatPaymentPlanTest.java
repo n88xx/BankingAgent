@@ -1,8 +1,8 @@
 package by.hack.agent.planning;
 
+import by.hack.agent.TestBankData;
 import by.hack.agent.bank.BankClient;
 import by.hack.agent.bank.FakeBankClient;
-import by.hack.agent.bank.dto.AttributeDto;
 import by.hack.agent.bank.dto.BalanceDto;
 import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
@@ -24,9 +24,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -39,8 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** Сценарий дня 1 «повтори последний платёж астре» на FakeBankClient с временным data/. */
 class RepeatPaymentPlanTest {
 
-    private static final long CLIENT = 2000000020L;
-    private static final String PAYER = "BY13NBRB36000000000000000000";
+    private static final long CLIENT = TestBankData.CLIENT;
     private static final LocalDate TODAY = LocalDate.of(2026, 12, 1);
 
     @TempDir
@@ -52,61 +48,14 @@ class RepeatPaymentPlanTest {
     private final FallbackParser parser = new FallbackParser();
 
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp() {
         writeData("24950.00");
     }
 
-    private void writeData(String balance) throws IOException {
-        write("clients.json", """
-                [ { "id": 2000000020, "name": "ИП Тестов Т.Т.", "unp": "190000001", "accounts": ["%s"] } ]
-                """.formatted(PAYER));
-        write("balances.json", """
-                [ { "accountNumber": "%s", "clientId": 2000000020,
-                    "currency": { "code": "933", "alphaCode": "BYN" }, "balance": "%s" } ]
-                """.formatted(PAYER, balance));
-        write("statuses.json", """
-                [ { "id": 17001, "name": "Черновик" }, { "id": 17010, "name": "Готов к подписанию" },
-                  { "id": 17020, "name": "Принят банком" }, { "id": 17041, "name": "Исполнен" } ]
-                """);
-        write("counterparties/2000000020.json", """
-                [ { "counterparty_id": "cp-1", "name": "ООО \\"АСТРА\\"", "unp": "191111111",
-                    "account": "BY20BPSB30120000000000000000", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
-                  { "counterparty_id": "cp-2", "name": "УП Белтехсервис", "unp": "192222222",
-                    "account": "BY30BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" } ]
-                """);
-        write("documents/2000000020.json", "[" + String.join(",",
-                doc(20095190, "105", "01.10.2026", "3000.00", "ООО \\\"АСТРА\\\"", "191111111"),
-                doc(20095191, "112", "10.11.2026", "5000.00", "ООО \\\"АСТРА\\\"", "191111111"),
-                doc(20095192, "118", "20.11.2026", "700.00", "УП Белтехсервис", "192222222"))
-                + "]");
+    private void writeData(String balance) {
+        TestBankData.write(dataDir, balance);
         bank = new RecordingBank(new FakeBankClient(Jackson2ObjectMapperBuilder.json().build(), dataDir));
         planner = new Planner(bank, new CounterpartyResolver(), new DraftBuilder());
-    }
-
-    private static String doc(long id, String number, String date, String amount, String contragent, String unp) {
-        return """
-                { "id": %d, "docType": "PAYDOCBY", "isFavorite": false, "status": { "id": 17041, "name": "Исполнен" },
-                  "attributes": [
-                    { "enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_DOC_DATE", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_AMOUNT", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_CUSTOMER_UNP", "value": "190000001" },
-                    { "enumName": "COMMON_COLUMNS_CONTRAGENT", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": "%s" },
-                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": "BY20BPSB30120000000000000000" },
-                    { "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": "BPSBBY2X" },
-                    { "enumName": "CONTRAGENT_BANK_NAME", "value": "ОАО \\"БПС-Сбербанк\\"" },
-                    { "enumName": "PAYMENT_PURPOSE", "value": "Оплата по договору" },
-                    { "enumName": "COMMON_COLUMNS_DOC_REFERENCE", "value": "REF-%d" },
-                    { "enumName": "COMMON_COLUMNS_DATE_EXECUTION", "value": "%s 12:00:00" } ] }
-                """.formatted(id, number, date, amount, PAYER, contragent, unp, id, date);
-    }
-
-    private void write(String relative, String json) throws IOException {
-        Path file = dataDir.resolve(relative);
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, json, StandardCharsets.UTF_8);
     }
 
     private ExecutionContext start(String text) {
@@ -154,7 +103,7 @@ class RepeatPaymentPlanTest {
                 .anyMatch(s -> s.contains("/balance"));
         assertThat(t.assumptions()).anyMatch(a -> a.contains("«астре» понят как ООО \"АСТРА\""));
         assertThat(t.gaps()).isEmpty();
-        assertThat(ctx.suggestions()).contains("Изменить сумму");
+        assertThat(ctx.suggestions()).isEmpty();
     }
 
     @Test
@@ -202,7 +151,7 @@ class RepeatPaymentPlanTest {
     }
 
     @Test
-    void insufficientBalanceIsGapAndFieldError() throws IOException {
+    void insufficientBalanceIsGapAndFieldError() {
         writeData("1000.00");
         ExecutionContext ctx = start("повтори последний платёж астре");
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
@@ -250,21 +199,21 @@ class RepeatPaymentPlanTest {
         }
 
         @Override
-        public long createDocument(long clientId) {
+        public long createDocument(long clientId, PaymentDraft draft) {
             writes.add("create");
-            return delegate.createDocument(clientId);
+            return delegate.createDocument(clientId, draft);
         }
 
         @Override
-        public DocumentDto patchDocument(long clientId, long documentId, List<AttributeDto> attributes) {
+        public DocumentDto patchDocument(long clientId, long documentId, PaymentDraft draft) {
             writes.add("patch");
-            return delegate.patchDocument(clientId, documentId, attributes);
+            return delegate.patchDocument(clientId, documentId, draft);
         }
 
         @Override
-        public DocumentDto sign(long clientId, long documentId) {
+        public DocumentDto sign(long clientId, long documentId, PaymentDraft draft) {
             writes.add("sign");
-            return delegate.sign(clientId, documentId);
+            return delegate.sign(clientId, documentId, draft);
         }
     }
 }

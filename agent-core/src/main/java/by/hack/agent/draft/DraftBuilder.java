@@ -71,7 +71,7 @@ public class DraftBuilder {
                 fields.add(new DraftField(key, label, null, FieldSource.MISSING, "Нужно заполнить"));
             }
         });
-        return new PaymentDraft("d-" + UUID.randomUUID().toString().substring(0, 8), fields);
+        return new PaymentDraft("d-" + UUID.randomUUID().toString().substring(0, 8), fields, source.customerCreatorId());
     }
 
     /** Номер нового документа: максимальный числовой COMMON_COLUMNS_DOC_NUMBER + 1 (нет номеров → «1»). */

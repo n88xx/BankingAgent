@@ -1,10 +1,10 @@
 package by.hack.agent.bank;
 
-import by.hack.agent.bank.dto.AttributeDto;
 import by.hack.agent.bank.dto.BalanceDto;
 import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
+import by.hack.agent.draft.PaymentDraft;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -13,8 +13,9 @@ import java.util.List;
  * Доступ к API банка (контракт A, CLAUDE.md 6).
  * Реализации: FakeBankClient (bank.mode=fake), HttpBankClient (bank.mode=http); поверх них AuditingBankClient.
  *
- * ВАЖНО (красная линия 2): изменяющие методы create / patch / sign вызываются только для черновика
- * в состоянии CONFIRMED. Проверка стоит в ConfirmationService и в реализации этих методов.
+ * Красная линия 2: изменяющие методы принимают черновик и обязаны вызвать {@link WriteGuard#requireConfirmed}
+ * до любого обращения к банку. Реквизиты для PATCH берутся из самого черновика — в банк уходит ровно то,
+ * что подтвердил пользователь (тот же хеш).
  */
 public interface BankClient {
 
@@ -27,11 +28,11 @@ public interface BankClient {
 
     List<DocumentDto> getDocuments(long clientId, DocumentFilter filter);
 
-    long createDocument(long clientId);
+    long createDocument(long clientId, PaymentDraft draft);
 
-    DocumentDto patchDocument(long clientId, long documentId, List<AttributeDto> attributes);
+    DocumentDto patchDocument(long clientId, long documentId, PaymentDraft draft);
 
-    DocumentDto sign(long clientId, long documentId);
+    DocumentDto sign(long clientId, long documentId, PaymentDraft draft);
 
     /** Query-параметры GET /documents. null = параметр не передаётся. */
     record DocumentFilter(String docType, Integer statusId, LocalDate dateFrom, LocalDate dateTo,

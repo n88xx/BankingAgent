@@ -49,6 +49,12 @@ class FallbackParserTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"почему?", "Почему эта сумма", "объясни", "откуда такие реквизиты?"})
+    void explain(String text) {
+        assertThat(parser.parse(text).intent()).isEqualTo(Intent.EXPLAIN);
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"", "   ", "сколько денег на счёте", "дайте выписку", "окно", "надо подумать"})
     void unknown(String text) {
         assertThat(parser.parse(text)).isEqualTo(ParsedRequest.of(Intent.UNKNOWN));

@@ -1,38 +1,65 @@
 package by.hack.agent.draft;
 
+import by.hack.agent.bank.dto.AttributeDto;
+
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
- * Черновик платёжного документа в агенте (в банк не отправляется до CONFIRMED, красная линия 2).
+ * Черновик платёжного документа в агенте. В банк не отправляется до CONFIRMED (красная линия 2).
+ *
+ * Значения полей неизменяемы: хеш (контракт D) считается один раз при создании. Любое изменение
+ * реквизитов = новый черновик = новый хеш = новое подтверждение. Меняться может только error у поля
+ * (предвалидация), он в хеш не входит.
  * Переходы состояния только из AWAITING_CONFIRM; повторное подтверждение / отмена — IllegalStateException.
- * Хеш (контракт D) и срок действия добавляются в J1.4.
  */
 public class PaymentDraft {
 
     private final String id;
     private final List<DraftField> fields;
+    private final String hash;
+    /** customerCreatorId исходного документа: нужен телу POST create и sign (может быть null). */
+    private final Long customerCreatorId;
     private DraftState state = DraftState.AWAITING_CONFIRM;
+    private Instant expiresAt;
 
     public PaymentDraft(String id, List<DraftField> fields) {
+        this(id, fields, null);
+    }
+
+    public PaymentDraft(String id, List<DraftField> fields, Long customerCreatorId) {
         this.id = id;
         this.fields = new ArrayList<>(fields);
+        this.hash = DraftHasher.hash(fields);
+        this.customerCreatorId = customerCreatorId;
     }
 
     public String id() {
         return id;
     }
 
+    public String hash() {
+        return hash;
+    }
+
+    public Long customerCreatorId() {
+        return customerCreatorId;
+    }
+
     public synchronized DraftState state() {
         return state;
     }
 
-    public List<DraftField> fields() {
-        return Collections.unmodifiableList(fields);
+    public synchronized Instant expiresAt() {
+        return expiresAt;
     }
 
-    public DraftField field(String key) {
+    public synchronized List<DraftField> fields() {
+        return List.copyOf(fields);
+    }
+
+    public synchronized DraftField field(String key) {
         return fields.stream().filter(f -> f.key().equals(key)).findFirst().orElse(null);
     }
 
@@ -41,8 +68,16 @@ public class PaymentDraft {
         return f == null ? null : f.value();
     }
 
-    /** Отметить ошибку предвалидации у поля (значение не меняется, хеш тоже). */
-    public void markError(String key, String error) {
+    /** Реквизиты для PATCH: ровно то, что подтвердил пользователь (поля с непустым значением). */
+    public List<AttributeDto> toAttributes() {
+        return fields().stream()
+                .filter(f -> f.value() != null)
+                .map(f -> new AttributeDto(f.key(), f.value()))
+                .toList();
+    }
+
+    /** Отметить ошибку предвалидации у поля (значение и хеш не меняются). */
+    public synchronized void markError(String key, String error) {
         for (int i = 0; i < fields.size(); i++) {
             if (fields.get(i).key().equals(key)) {
                 fields.set(i, fields.get(i).withError(error));
@@ -51,7 +86,15 @@ public class PaymentDraft {
     }
 
     public boolean hasMissing() {
-        return fields.stream().anyMatch(f -> f.source() == FieldSource.MISSING);
+        return fields().stream().anyMatch(f -> f.source() == FieldSource.MISSING);
+    }
+
+    public synchronized void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    public synchronized boolean isExpired(Instant now) {
+        return state == DraftState.AWAITING_CONFIRM && expiresAt != null && !now.isBefore(expiresAt);
     }
 
     public synchronized void confirm() {
@@ -71,5 +114,10 @@ public class PaymentDraft {
             throw new IllegalStateException("Черновик " + id + " уже в состоянии " + state);
         }
         state = target;
+    }
+
+    @Override
+    public String toString() {
+        return "PaymentDraft[" + id + ", " + state + ", hash=" + hash + "]";
     }
 }
