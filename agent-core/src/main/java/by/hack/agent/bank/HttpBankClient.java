@@ -112,18 +112,23 @@ public class HttpBankClient implements BankClient {
                 .header("X-Request-ID", RequestIdHolder.currentOrNew())
                 .body(new CreateDocumentRequest("PAYDOCBY", "MOBILE_CLIENT", draft.customerCreatorId()))
                 .retrieve().toEntity(CreateDocumentResponse.class));
-        if (response.getBody() != null) {
+        // id из тела верим, только если он > 0: «{}» десериализуется в id=0, и PATCH ушёл бы в чужой/несуществующий
+        // документ. Иначе — Location; ничего не годится → статус 0 («результат неизвестен», документ мог быть создан)
+        if (response.getBody() != null && response.getBody().id() > 0) {
             return response.getBody().id();
         }
         URI location = response.getHeaders().getLocation();
-        if (location != null && location.getPath() != null) {
-            String path = location.getPath();
+        String path = location == null ? null : location.getPath();
+        if (path != null) {
             try {
-                return Long.parseLong(path.substring(path.lastIndexOf('/') + 1));
+                long id = Long.parseLong(path.substring(path.lastIndexOf('/') + 1));
+                if (id > 0) {
+                    return id;
+                }
             } catch (NumberFormatException e) {
-                // документ создан, но id не разобрать: это «результат неизвестен», а не внутренняя ошибка
-                throw new BankApiException(0, "Банк создал документ, но его id не удалось разобрать");
+                // ниже общий «результат неизвестен»
             }
+            throw new BankApiException(0, "Банк создал документ, но его id не удалось разобрать");
         }
         throw new BankApiException(0, "Банк создал документ, но не вернул его id");
     }

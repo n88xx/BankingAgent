@@ -75,6 +75,63 @@ class DraftValidatorTest {
     }
 
     @Test
+    void lowercaseBicIsAccepted() {
+        PaymentDraft d = validated(draft("1.00", ASTRA_ACC, " bpsbby2x ", "191111111", "BY58NBRB36000000000000000000"));
+        assertThat(d.blockingErrors()).isEmpty();
+        assertThat(d.field(CONTRAGENT_BANK_BIC).error()).isNull();
+    }
+
+    @Test
+    void amountIntegerPartIsLimitedTo12Digits() {
+        assertThat(DraftValidator.isPositiveAmount("999999999999.99")).isTrue();
+        PaymentDraft d = validated(draft("1000000000000.00", ASTRA_ACC, "BPSBBY2X", "191111111",
+                "BY58NBRB36000000000000000000"));
+        assertThat(d.blockingErrors()).singleElement().asString().startsWith("Сумма");
+    }
+
+    private PaymentDraft withExtra(String key, String value) {
+        PaymentDraft base = draft("1.00", ASTRA_ACC, "BPSBBY2X", "191111111", "BY58NBRB36000000000000000000");
+        List<DraftField> fields = new java.util.ArrayList<>(base.fields());
+        fields.add(new DraftField(key, key, value, FieldSource.API, null));
+        return validated(new PaymentDraft("d-2", fields));
+    }
+
+    @Test
+    void currencyOtherThanBynBlocks() {
+        assertThat(withExtra(CUSTOMER_CURRENCY_CODE, "933").blockingErrors()).isEmpty();
+        PaymentDraft d = withExtra(CUSTOMER_CURRENCY_CODE, "840");
+        assertThat(d.blockingErrors()).singleElement().asString().contains("BYN");
+        assertThat(d.field(CUSTOMER_CURRENCY_CODE).error()).contains("933");
+    }
+
+    @Test
+    void nonBelarusianBankBlocks() {
+        assertThat(withExtra(CONTRAGENT_BANK_COUNTRY_CODE, "112").blockingErrors()).isEmpty();
+        assertThat(withExtra(CONTRAGENT_BANK_COUNTRY_CODE, "643").blockingErrors())
+                .singleElement().asString().contains("Беларуси");
+    }
+
+    @Test
+    void invalidPayerUnpBlocks() {
+        assertThat(withExtra(CUSTOMER_UNP, "190000001").blockingErrors()).isEmpty();
+        assertThat(withExtra(CUSTOMER_UNP, "19000000").blockingErrors())
+                .singleElement().asString().contains("УНП плательщика");
+        assertThat(withExtra(CUSTOMER_UNP, "19000000A").blockingErrors()).isNotEmpty();
+    }
+
+    @Test
+    void ibanWithUnicodeSpacesAndForeignIban() {
+        assertThat(IbanValidator.isValid("DE89370400440532013000")).isTrue();
+        // NBSP (U+00A0), узкий NBSP (U+202F) и тонкий пробел (U+2009) как разделители групп
+        String nbsp = String.valueOf((char) 0x00A0);
+        String narrow = String.valueOf((char) 0x202F);
+        String thin = String.valueOf((char) 0x2009);
+        assertThat(IbanValidator.isValid(String.join(nbsp, "BY13", "NBRB", "3600") + narrow + "9000" + narrow
+                + "0000" + thin + "2Z00" + nbsp + "AB00")).isTrue();
+        assertThat(IbanValidator.normalize("BY13" + nbsp + "nbrb" + narrow)).isEqualTo("BY13NBRB");
+    }
+
+    @Test
     void ibanValidatorMatchesKnownValues() {
         assertThat(IbanValidator.isValid("BY13NBRB3600900000002Z00AB00")).isTrue(); // эталон ISO 13616
         assertThat(IbanValidator.isValid("by13 nbrb 3600 9000 0000 2z00 ab00")).isTrue();

@@ -6,6 +6,7 @@ import by.hack.agent.trace.Trace;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 import static by.hack.agent.bank.PaydocAttr.*;
@@ -14,9 +15,10 @@ import static by.hack.agent.bank.PaydocAttr.*;
  * Предвалидация черновика до показа пользователю (PLAN.md 1.1: «ошибка не покидает клиента»).
  *
  * Блокирующая ошибка → черновик нельзя подтвердить, в банк ничего не уходит:
- *   сумма не положительное число с точностью до копеек; IBAN получателя не проходит mod 97;
+ *   сумма не положительное число с точностью до копеек (не более 12 цифр в целой части); валюта не BYN (933);
+ *   банк получателя не белорусский (страна не 112); IBAN получателя не проходит mod 97;
  *   счёт или BIC получателя не совпадают со справочником (контрагент мог сменить реквизиты, а старый
- *   документ отправил бы деньги на старый счёт); УНП получателя не 9 цифр.
+ *   документ отправил бы деньги на старый счёт); УНП получателя или плательщика не 9 цифр.
  * Предупреждение (не блокирует, см. PLAN.md раздел 6 — в данных банка есть такие расхождения):
  *   IBAN плательщика невалиден; УНП получателя в документе не совпадает со справочником.
  * Каждая находка — ошибка у поля в карточке и пробел в трассе.
@@ -24,14 +26,30 @@ import static by.hack.agent.bank.PaydocAttr.*;
 @Component
 public class DraftValidator {
 
-    private static final Pattern AMOUNT_FORMAT = Pattern.compile("\\d+(\\.\\d{1,2})?");
+    /** Формат суммы: до 12 цифр в целой части, до 2 знаков после точки (тот же в DraftBuilder). */
+    private static final Pattern AMOUNT_FORMAT = Pattern.compile("\\d{1,12}(\\.\\d{1,2})?");
     private static final Pattern UNP_FORMAT = Pattern.compile("\\d{9}");
     private static final Pattern BIC_FORMAT = Pattern.compile("[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?");
+    private static final String BYN_CODE = "933";
+    private static final String BELARUS_CODE = "112";
 
     public void validate(PaymentDraft draft, CounterpartyDto directory, Trace trace) {
         String amount = draft.value(AMOUNT);
         if (amount != null && !isPositiveAmount(amount)) {
-            block(draft, trace, AMOUNT, "Сумма должна быть положительным числом с точностью до копеек, например 5000.00");
+            block(draft, trace, AMOUNT, "Сумма должна быть положительным числом с точностью до копеек "
+                    + "(не более 12 цифр до точки), например 5000.00");
+        }
+
+        String currency = draft.value(CUSTOMER_CURRENCY_CODE);
+        if (currency != null && !BYN_CODE.equals(currency.trim())) {
+            block(draft, trace, CUSTOMER_CURRENCY_CODE, "Поддерживаются только платежи в BYN (код 933), "
+                    + "в документе указана валюта с кодом " + currency.trim());
+        }
+
+        String country = draft.value(CONTRAGENT_BANK_COUNTRY_CODE);
+        if (country != null && !BELARUS_CODE.equals(country.trim())) {
+            block(draft, trace, CONTRAGENT_BANK_COUNTRY_CODE, "Поддерживаются только платежи в банки Беларуси "
+                    + "(код страны 112), в документе указан код " + country.trim());
         }
 
         String account = draft.value(CONTRAGENT_ACCOUNT);
@@ -47,9 +65,11 @@ public class DraftValidator {
 
         String bic = draft.value(CONTRAGENT_BANK_BIC);
         if (bic != null) {
-            if (!BIC_FORMAT.matcher(bic.trim()).matches()) {
+            String normalizedBic = bic.trim().toUpperCase(Locale.ROOT);
+            if (!BIC_FORMAT.matcher(normalizedBic).matches()) {
                 block(draft, trace, CONTRAGENT_BANK_BIC, "Неверный формат BIC");
-            } else if (directory != null && directory.bic() != null && !bic.trim().equalsIgnoreCase(directory.bic().trim())) {
+            } else if (directory != null && directory.bic() != null
+                    && !normalizedBic.equals(directory.bic().trim().toUpperCase(Locale.ROOT))) {
                 block(draft, trace, CONTRAGENT_BANK_BIC, "BIC отличается от справочника контрагентов (" + directory.bic() + ")");
             }
         }
@@ -62,6 +82,11 @@ public class DraftValidator {
                 warn(draft, trace, CONTRAGENT_UNP, "УНП в прошлом документе не совпадает со справочником ("
                         + directory.unp() + ")");
             }
+        }
+
+        String payerUnp = draft.value(CUSTOMER_UNP);
+        if (payerUnp != null && !UNP_FORMAT.matcher(payerUnp.trim()).matches()) {
+            block(draft, trace, CUSTOMER_UNP, "УНП плательщика должен состоять из 9 цифр");
         }
 
         String payer = draft.value(CUSTOMER_ACCOUNT);

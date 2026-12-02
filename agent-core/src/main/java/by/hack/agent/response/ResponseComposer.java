@@ -12,6 +12,7 @@ import by.hack.agent.response.AgentResponse.DraftView;
 import by.hack.agent.response.AgentResponse.FactView;
 import by.hack.agent.response.AgentResponse.Kind;
 import by.hack.agent.trace.Trace;
+import by.hack.agent.validation.SlotValidator;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -29,6 +30,22 @@ import static by.hack.agent.bank.PaydocAttr.*;
 public class ResponseComposer {
 
     static final String EXAMPLE = "Повтори последний платёж астра";
+
+    /** Начало ответа, если черновик истёк, а пользователю об этом ещё не сказали (R3.5). */
+    public static final String EXPIRED_NOTE = "Время на подтверждение прежнего черновика истекло, он аннулирован, "
+            + "в банк ничего не отправлено.";
+
+    /**
+     * Хвост ответа, когда в сессии остался черновик, ожидающий подтверждения (R3). Называет получателя и сумму,
+     * чтобы пользователь, думающий о другом платеже, не нажал кнопку по ошибке.
+     */
+    static String pendingNote(ExecutionContext pending) {
+        PaymentDraft d = pending.draft();
+        return "Прежний черновик платежа (получатель " + nvl(d.value(CONTRAGENT)) + ", сумма " + nvl(d.value(AMOUNT))
+                + " BYN) по-прежнему ждёт подтверждения, в банк ничего не отправлено. "
+                + "Чтобы отправить его без изменений, нажмите «Подписать и отправить» или напишите отдельным сообщением «да»; "
+                + "чтобы отменить — «нет».";
+    }
 
     public AgentResponse compose(ExecutionContext ctx, long confirmationTimeoutSeconds) {
         return switch (ctx.outcome()) {
@@ -78,10 +95,79 @@ public class ResponseComposer {
     }
 
     public AgentResponse unsupported(Intent intent) {
+        return unsupported(intent, null);
+    }
+
+    /**
+     * Неподдерживаемый запрос. pending — контекст плана с черновиком, который ждёт подтверждения (или null):
+     * тогда ответ несёт этот черновик и план, чтобы UI не убрал карточку и кнопки, а текст говорит, что он жив.
+     */
+    public AgentResponse unsupported(Intent intent, ExecutionContext pending) {
+        if (pending != null) {
+            String head = intent == Intent.UNKNOWN ? "Не понял запрос, он не выполнен. " : "Этого я пока не умею, запрос не выполнен. ";
+            return buildWithoutSuggestions(pending, Kind.CLARIFICATION, head + pendingNote(pending));
+        }
         String reply = intent == Intent.UNKNOWN
                 ? "Не понял запрос. Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра»."
                 : "Этого я пока не умею. Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра».";
         return AgentResponse.simple(Kind.CLARIFICATION, reply, List.of(EXAMPLE));
+    }
+
+    public AgentResponse invalidSlots(Intent intent, List<SlotValidator.SlotProblem> problems, String counterparty) {
+        return invalidSlots(intent, problems, counterparty, null);
+    }
+
+    /**
+     * Слоты запроса некорректны или сценарий их не поддерживает (SlotValidator): план не запускается,
+     * черновик не строится, в банк ничего не уходит. Ошибка = что не так + что не сделано + что можно сделать.
+     * pending — контекст висящего черновика (или null): он не тронут, ответ несёт его и прямо говорит,
+     * что не создан именно новый черновик, а прежний по-прежнему ждёт подтверждения.
+     */
+    public AgentResponse invalidSlots(Intent intent, List<SlotValidator.SlotProblem> problems, String counterparty,
+                                      ExecutionContext pending) {
+        return invalidSlots(intent, problems, counterparty, pending, true);
+    }
+
+    /**
+     * То же, с учётом того, умеет ли агент выполнять операцию (есть ли у интента план). supported=false —
+     * не обещаем, что после исправления запрос будет выполнен: перечисляем проблемы и честно говорим, что такую
+     * операцию агент пока не выполняет. «Черновик не создан» — только для интентов, у которых черновик бывает.
+     */
+    public AgentResponse invalidSlots(Intent intent, List<SlotValidator.SlotProblem> problems, String counterparty,
+                                      ExecutionContext pending, boolean supported) {
+        StringBuilder sb = new StringBuilder();
+        problems.forEach(p -> sb.append(p.problem()).append(' '));
+        if (!supported) {
+            if (pending != null) {
+                sb.append("Но и с исправленными данными эту операцию я пока не умею выполнять, запрос не выполнен. ")
+                        .append(pendingNote(pending));
+                return buildWithoutSuggestions(pending, Kind.CLARIFICATION, sb.toString());
+            }
+            sb.append("Но и с исправленными данными эту операцию я пока не умею выполнять")
+                    .append(producesDraft(intent) ? ": черновик не создан, в банк ничего не отправлено. "
+                            : ", в банк ничего не отправлено. ")
+                    .append("Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра».");
+            return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), List.of(EXAMPLE));
+        }
+        if (pending != null) {
+            // подсказку «повтори последний платёж …» не даём: такой запрос заменит висящий черновик новым
+            sb.append("Новый черновик не создан. ").append(pendingNote(pending));
+            return buildWithoutSuggestions(pending, Kind.CLARIFICATION, sb.toString());
+        }
+        sb.append("Черновик не создан, в банк ничего не отправлено.");
+        List<String> suggestions = new ArrayList<>();
+        if (intent == Intent.REPEAT_PAYMENT && counterparty != null && !counterparty.isBlank()) {
+            sb.append(" Могу повторить последний платёж с прежней суммой и назначением.");
+            suggestions.add("Повтори последний платёж " + counterparty.strip());
+        } else {
+            suggestions.add(EXAMPLE);
+        }
+        return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), suggestions);
+    }
+
+    /** Интенты, по которым агент строит черновик платёжного документа. */
+    private static boolean producesDraft(Intent intent) {
+        return intent == Intent.REPEAT_PAYMENT || intent == Intent.CREATE_PAYMENT;
     }
 
     /** Сообщение не понято (или «да, но…»), а черновик ждёт: ничего не подписываем, объясняем, как подтвердить. */
@@ -100,13 +186,108 @@ public class ResponseComposer {
     }
 
     public AgentResponse internalError() {
+        return internalError(null);
+    }
+
+    /** Внутренняя ошибка; pending — контекст черновика, который по-прежнему ждёт подтверждения (или null). */
+    public AgentResponse internalError(ExecutionContext pending) {
+        if (pending != null) {
+            return buildWithoutSuggestions(pending, Kind.ERROR,
+                    "Внутренняя ошибка агента: последний запрос не обработан. " + pendingNote(pending));
+        }
         return AgentResponse.simple(Kind.ERROR,
                 "Внутренняя ошибка агента: запрос не обработан. В банк ничего не отправлено. Попробуйте ещё раз.",
                 List.of(EXAMPLE));
     }
 
+    /** Внутренняя ошибка, когда прежний черновик уже отменён новым запросом, а новый подготовить не удалось. */
+    public AgentResponse internalErrorPreviousDraftCancelled() {
+        return AgentResponse.simple(Kind.ERROR,
+                "Внутренняя ошибка агента: запрос не обработан, новый черновик не подготовлен. "
+                        + "Прежний черновик отменён. В банк ничего не отправлено. Попробуйте ещё раз.",
+                List.of(EXAMPLE));
+    }
+
+    /** Внутренняя ошибка после выполненной отмены («нет»): отмена сделана, упала только сборка ответа. */
+    public AgentResponse internalErrorAfterCancel() {
+        return AgentResponse.simple(Kind.ERROR,
+                "Черновик отменён, в банк ничего не отправлено. При подготовке ответа произошла внутренняя ошибка агента. "
+                        + "Если нужен новый платёж — сформулируйте запрос заново.",
+                List.of(EXAMPLE));
+    }
+
+    /**
+     * Внутренняя ошибка, когда прежняя операция в сессии уже могла дойти до банка (подтверждена, документ создан
+     * или результат записи неизвестен). Это действие в банк не писало, но «ничего не отправлено» и подсказка
+     * повтора здесь — путь к дублю (красная линия 3): называем результат прежней операции или говорим, что он неизвестен.
+     */
+    public AgentResponse internalErrorAfterEarlierWrite(ExecutionContext earlier) {
+        StringBuilder sb = new StringBuilder("Внутренняя ошибка агента: не удалось обработать запрос. ");
+        DocumentDto signed = earlier.signedDocument();
+        if (earlier.outcome() == by.hack.agent.execution.ExecutionOutcome.COMPLETED && signed != null) {
+            sb.append("Результат прежней операции: документ № ").append(nvl(signed.attribute(DOC_NUMBER)))
+                    .append(" принят банком (это ещё не исполнение). Повторно его не отправляйте.");
+        } else if (earlier.writeOutcomeUnknown() == null && earlier.createdDocumentId() != null && signed == null) {
+            // отказ банка известен (4xx): документ создан, но не подписан — результат не «неизвестен»
+            sb.append("Результат прежней операции: документ id=").append(earlier.createdDocumentId())
+                    .append(" создан в банке, но не подписан и не отправлен. ")
+                    .append("Повторно платёж не отправляйте, чтобы не создать дубль: проверьте документ в списке.");
+        } else if (earlier.writeOutcomeUnknown() == null && earlier.createdDocumentId() == null && signed == null
+                && earlier.outcome() == by.hack.agent.execution.ExecutionOutcome.FAILED) {
+            // шаг создания не выполнен: причина может быть и не в банке (банк мог вообще не вызываться — например,
+            // журнал недоступен до вызова), поэтому причину не утверждаем. «Не создан» верно во всех путях:
+            // при 5xx / таймауте сюда не попадаем, там writeOutcomeUnknown
+            String why = earlier.message() == null ? "" : " (" + earlier.message().replaceAll("[.\\s]+$", "") + ")";
+            sb.append("Результат прежней операции: шаг создания документа не выполнен").append(why)
+                    .append(", документ в банке не создан и не отправлен.");
+        } else {
+            // «неизвестен» — когда результат записи не подтверждён (writeOutcomeUnknown) или операция прервана
+            String doc = earlier.createdDocumentId() == null ? "" : " (документ id=" + earlier.createdDocumentId() + ")";
+            sb.append("Результат прежней операции").append(doc).append(" неизвестен — банк мог её выполнить. ")
+                    .append("Не отправляйте платёж повторно, чтобы не создать дубль: сначала проверьте статус документа в банке.");
+        }
+        return AgentResponse.simple(Kind.ERROR, sb.toString(), List.of());
+    }
+
+    /**
+     * Внутренняя ошибка после того, как могла начаться запись в банк (черновик подтверждён, документ создан
+     * или результат записи неизвестен). Красная линия 3: не утверждаем ни «отправлено», ни «не отправлено»,
+     * и не подсказываем повтор — это путь к дублю.
+     */
+    public AgentResponse internalErrorAfterWrite(ExecutionContext ctx) {
+        String doc = ctx.createdDocumentId() == null ? "" : " (документ id=" + ctx.createdDocumentId() + ")";
+        return buildWithoutSuggestions(ctx, Kind.ERROR,
+                "Внутренняя ошибка агента после обращения к банку" + doc + ": результат неизвестен — банк мог принять документ. "
+                        + "Не отправляйте платёж повторно, чтобы не создать дубль: сначала проверьте статус документа в банке.");
+    }
+
+    /**
+     * Внутренняя ошибка, когда сессия неизвестна (обработчик исключений контроллера): могла случиться и после
+     * записи в банк (например, при отправке ответа), поэтому не утверждаем, что ничего не отправлено.
+     */
+    public AgentResponse internalErrorUnknownState() {
+        return AgentResponse.simple(Kind.ERROR,
+                "Внутренняя ошибка агента: ответ не сформирован. Если вы подтверждали платёж, его результат неизвестен — "
+                        + "не отправляйте его повторно, сначала проверьте статус документа в банке.",
+                List.of());
+    }
+
     public AgentResponse badRequest(String message) {
         return AgentResponse.simple(Kind.ERROR, message, List.of());
+    }
+
+    /** Отказ в разборе запроса (400) при висящем черновике: ответ несёт его, чтобы UI не убрал карточку. */
+    public AgentResponse badRequest(String message, ExecutionContext pending) {
+        if (pending == null) {
+            return badRequest(message);
+        }
+        return buildWithoutSuggestions(pending, Kind.ERROR, message + " " + pendingNote(pending));
+    }
+
+    /** Добавить в начало ответа сообщение о том, что прежний черновик истёк (R3.5). */
+    public AgentResponse withExpiryNotice(AgentResponse r) {
+        return new AgentResponse(EXPIRED_NOTE + " " + r.reply(), r.kind(), r.plan(), r.draft(), r.facts(),
+                r.assumptions(), r.gaps(), r.suggestions());
     }
 
     // ------------------------------------------------------------------ тексты
@@ -194,6 +375,15 @@ public class ResponseComposer {
                 List.copyOf(t.assumptions()),
                 List.copyOf(t.gaps()),
                 List.copyOf(suggestions));
+    }
+
+    /**
+     * Ответ с состоянием контекста (план, черновик, факты/допущения/пробелы — честно про этот черновик), но без подсказок:
+     * при висящем черновике шаблон «повтори платёж …» заменил бы его новым, после возможной записи — создал бы дубль.
+     */
+    private static AgentResponse buildWithoutSuggestions(ExecutionContext ctx, Kind kind, String reply) {
+        AgentResponse r = build(ctx, kind, reply);
+        return new AgentResponse(r.reply(), r.kind(), r.plan(), r.draft(), r.facts(), r.assumptions(), r.gaps(), List.of());
     }
 
     static DraftView draftView(PaymentDraft d) {

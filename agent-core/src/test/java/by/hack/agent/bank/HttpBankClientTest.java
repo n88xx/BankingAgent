@@ -164,6 +164,47 @@ class HttpBankClientTest {
         assertThat(sign.get("signature").asText()).isEqualTo(draft.hash());
     }
 
+    private static final String CREATE = "POST /api/v1/clients/2000000020/documents";
+
+    private void assertCreateUnknown() {
+        assertThatThrownBy(() -> client.createDocument(2000000020L, confirmedDraft()))
+                .isInstanceOf(BankApiException.class)
+                .extracting(e -> ((BankApiException) e).status()).isEqualTo(0);
+    }
+
+    @Test
+    void createWithUnparsableLocationIsUnknownResult() {
+        routes.put(CREATE, new String[]{"201", "{}", "/api/v1/clients/2000000020/documents/abc"});
+        assertCreateUnknown();
+    }
+
+    @Test
+    void createWithoutIdAndLocationIsUnknownResult() {
+        routes.put(CREATE, new String[]{"201", "{}"});
+        assertCreateUnknown();
+    }
+
+    @Test
+    void createWithZeroBodyIdFallsBackToLocation() {
+        routes.put(CREATE, new String[]{"201", "{\"id\":0}", "/api/v1/clients/2000000020/documents/777"});
+        assertThat(client.createDocument(2000000020L, confirmedDraft())).isEqualTo(777L);
+    }
+
+    @Test
+    void createWithZeroIdEverywhereIsUnknownResult() {
+        routes.put(CREATE, new String[]{"201", "{\"id\":0}", "/api/v1/clients/2000000020/documents/0"});
+        assertCreateUnknown();
+    }
+
+    @Test
+    void nonJsonErrorBodyBecomesGenericMessage() {
+        routes.put(CREATE, new String[]{"500", "oops"});
+        assertThatThrownBy(() -> client.createDocument(2000000020L, confirmedDraft()))
+                .isInstanceOf(BankApiException.class)
+                .hasMessage("HTTP 500")
+                .extracting(e -> ((BankApiException) e).status()).isEqualTo(500);
+    }
+
     @Test
     void writesWithoutConfirmationNeverReachServer() {
         PaymentDraft awaiting = new PaymentDraft("d-2", List.of(

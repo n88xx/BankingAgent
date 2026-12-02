@@ -138,5 +138,7 @@ class AuditingBankClientTest {
         assertThat(guarded.getDocuments(CLIENT, DocumentFilter.payments())).hasSize(3);
         assertThatThrownBy(() -> guarded.createDocument(CLIENT, draft)).isInstanceOf(AuditUnavailableException.class);
         assertThat(fake.getDocuments(CLIENT, DocumentFilter.payments())).hasSize(3);
+        // попытка записи, не попавшая в файл, не видна и в памяти (GET /api/audit не покажет несостоявшийся вызов)
+        assertThat(broken.forSession(null)).extracting(e -> e.method()).containsOnly("GET");
     }
 }

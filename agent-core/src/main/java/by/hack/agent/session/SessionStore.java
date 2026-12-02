@@ -34,7 +34,7 @@ public class SessionStore {
     }
 
     public Session getOrCreate(String sessionId) {
-        Session session = sessions.computeIfAbsent(sessionId, Session::new);
+        Session session = sessions.computeIfAbsent(sessionId, id -> new Session(id, clock.instant()));
         session.touch(clock.instant());
         return session;
     }

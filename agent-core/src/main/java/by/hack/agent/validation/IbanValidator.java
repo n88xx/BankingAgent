@@ -14,9 +14,12 @@ public final class IbanValidator {
     private IbanValidator() {
     }
 
-    /** Без пробелов, в верхнем регистре. */
+    /** Пробелы, в том числе Unicode (NBSP, узкий NBSP), и невидимые разделители. */
+    private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}\\u200B-\\u200D\\uFEFF]+");
+
+    /** Без пробелов (включая неразрывные), в верхнем регистре. */
     public static String normalize(String iban) {
-        return iban == null ? "" : iban.replaceAll("\\s+", "").toUpperCase(Locale.ROOT);
+        return iban == null ? "" : SPACES.matcher(iban).replaceAll("").toUpperCase(Locale.ROOT);
     }
 
     public static boolean isValid(String iban) {

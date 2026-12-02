@@ -83,6 +83,35 @@ public final class TestBankData {
                 """.formatted(id, statusId, statusName, number, date, amount, PAYER, contragent, unp, account, id, date);
     }
 
+    /**
+     * Документ doc(...) с заменённым (или добавленным) атрибутом. value подставляется в JSON как есть:
+     * кавычки внутри нужно экранировать самому.
+     */
+    public static String withAttribute(String docJson, String enumName, String value) {
+        String attr = "{ \"enumName\": \"" + enumName + "\", \"value\": \"" + value + "\" }";
+        java.util.regex.Pattern existing = java.util.regex.Pattern.compile(
+                "\\{ \"enumName\": \"" + java.util.regex.Pattern.quote(enumName) + "\", \"value\": \"(?:[^\"\\\\]|\\\\.)*\" }");
+        java.util.regex.Matcher m = existing.matcher(docJson);
+        if (m.find()) {
+            return docJson.substring(0, m.start()) + attr + docJson.substring(m.end());
+        }
+        int end = docJson.lastIndexOf(']');
+        return docJson.substring(0, end) + ", " + attr + " " + docJson.substring(end);
+    }
+
+    /** Документ doc(...) без статуса ("status": null). */
+    public static String withoutStatus(String docJson) {
+        return docJson.replaceFirst("\"status\": \\{[^}]*},", "\"status\": null,");
+    }
+
+    /** Заменить профиль клиента: свой УНП и список счетов. */
+    public static void writeClient(Path dir, String unp, String... accounts) {
+        String list = String.join(", ", java.util.Arrays.stream(accounts).map(a -> "\"" + a + "\"").toList());
+        file(dir, "clients.json", """
+                [ { "id": 2000000020, "name": "ИП Тестов Т.Т.", "unp": "%s", "accounts": [%s] } ]
+                """.formatted(unp, list));
+    }
+
     /** Заменить документы клиента своими (строки из doc(...)). */
     public static void writeDocuments(Path dir, String... docs) {
         file(dir, "documents/2000000020.json", "[" + String.join(",", docs) + "]");

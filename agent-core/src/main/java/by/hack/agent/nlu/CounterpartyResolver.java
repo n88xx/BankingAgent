@@ -30,8 +30,23 @@ public class CounterpartyResolver {
     private static final List<String> ENDINGS = List.of(
             "ой", "ей", "ом", "ем", "ам", "ям", "ах", "ях", "ую", "юю", "ая", "яя", "ые", "ым", "ов", "ев", "ии", "ия",
             "а", "я", "у", "ю", "е", "ы", "и", "о", "ь", "й");
-    private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{Nd}]+");
+    /** Разделители слов. Числовые символы \p{No} («½», «²») — часть слова, а не пробел: иначе «астре ½» терял бы «½». */
+    private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{Nd}\\p{No}]+");
     private static final Pattern UNP = Pattern.compile("\\d{9}");
+    private static final Pattern UNP_SEPARATORS = Pattern.compile("[ \\u00A0\\u202F\\u2009]");
+    /**
+     * Основы (после stem) слов про сумму или её изменение: «на», «сумм*», «руб*», «byn», числительные, «тысяч*»,
+     * «другую», «иную», «больше», «меньше», «половину». Лишнее такое слово в запросе («астре на триста»,
+     * «астре на другую сумму») — не часть названия, а желание сменить сумму, поэтому молчаливым совпадением
+     * не считается. Сравнение по началу основы шире точного списка — ложное срабатывание даёт лишь NotFound
+     * (уточнение), а не неверный черновик.
+     */
+    private static final Pattern AMOUNT_HINT = Pattern.compile("на|сумм\\w*|руб\\w*|byn|друг\\w*|ин(?:ую|ой|ая|ом)"
+            + "|больш\\w*|меньш\\w*|половин\\w*|тысяч\\w*|миллион\\w*|полтор\\w*|ноль|нул\\w*"
+            + "|од(?:ин|н\\w*)|дв(?:а|е|ух\\w*|ум|ест\\w*|адцат\\w*)|тр(?:и|[её]х\\w*|ист\\w*|идцат\\w*)|четыр\\w*"
+            + "|пят[ьи]\\w*|шест[ьи]\\w*|сем[ьи]\\w*|восем\\w*|восьм\\w*|девят\\w*|девяност\\w*|десят\\w*"
+            + "|\\w+надцат\\w*|сорок\\w*|сто|ста|сотн\\w*",
+            Pattern.UNICODE_CHARACTER_CLASS);
     private static final int MIN_QUERY_LENGTH = 3;
     private static final int MIN_STEM_LENGTH = 3;
     private static final int MAX_CANDIDATES = 5;
@@ -41,8 +56,10 @@ public class CounterpartyResolver {
         List<CounterpartyDto> all = directory == null ? List.of() : directory;
         String q = query == null ? "" : query.strip();
 
-        if (UNP.matcher(q).matches()) {
-            return byCount(q, all.stream().filter(c -> q.equals(c.unp())).toList(), all);
+        String compact = UNP_SEPARATORS.matcher(q).replaceAll("");
+        if (UNP.matcher(compact).matches()) {
+            // «191 111 111» — тот же УНП, что «191111111»
+            return byCount(q, all.stream().filter(c -> compact.equals(c.unp())).toList(), all);
         }
 
         String nq = normalize(q);
@@ -65,6 +82,11 @@ public class CounterpartyResolver {
      * Совпадение по словам, а не по подстроке: все слова запроса находятся среди слов названия или наоборот.
      * Слова совпадают, если равны или одно — начало другого длиной от {@value MIN_PREFIX} букв
      * («белтех» → «белтехсервис»). Поэтому «астр» не совпадает с «пиастр», а короткое имя («ли») — только точно.
+     *
+     * Лишние буквенные слова запроса допустимы («астра сервис» → «ООО Астра»), а лишние слова с цифрами — нет
+     * (R2, защита в глубину): в «астре 300» число 300 — скорее сумма, чем часть названия, и молча считать
+     * такой запрос совпадением с «ООО АСТРА» значит потерять число. Каждое слово запроса с цифрами должно
+     * точно (без префиксов) совпасть со словом названия, иначе совпадения нет.
      */
     static boolean wordsMatch(String normalizedQuery, String normalizedName) {
         List<String> q = words(normalizedQuery);
@@ -72,14 +94,34 @@ public class CounterpartyResolver {
         if (q.isEmpty() || n.isEmpty()) {
             return false;
         }
-        return allCovered(q, n) || allCovered(n, q);
+        return allCovered(q, n) || (allCovered(n, q) && numericWordsInName(q, n) && noExtraAmountWords(q, n));
+    }
+
+    /** Нет слов про сумму («на», «триста», «другую»…), которых нет в названии. */
+    private static boolean noExtraAmountWords(List<String> query, List<String> name) {
+        return query.stream()
+                .filter(w -> AMOUNT_HINT.matcher(w).matches())
+                .allMatch(w -> name.stream().anyMatch(b -> wordMatch(w, b)));
     }
 
     private static boolean allCovered(List<String> what, List<String> by) {
         return what.stream().allMatch(w -> by.stream().anyMatch(b -> wordMatch(w, b)));
     }
 
+    /** Все слова запроса с цифрами есть в названии точно такими же. */
+    private static boolean numericWordsInName(List<String> query, List<String> name) {
+        return query.stream().filter(CounterpartyResolver::hasDigit).allMatch(name::contains);
+    }
+
+    private static boolean hasDigit(String word) {
+        return word.chars().anyMatch(c -> Character.isDigit(c) || Character.getType(c) == Character.OTHER_NUMBER);
+    }
+
     private static boolean wordMatch(String a, String b) {
+        if (hasDigit(a) || hasDigit(b)) {
+            // «2000» не должно совпадать с «20001» по префиксу: номера и суммы сравниваются только точно
+            return a.equals(b);
+        }
         return a.equals(b)
                 || (a.length() >= MIN_PREFIX && b.startsWith(a))
                 || (b.length() >= MIN_PREFIX && a.startsWith(b));

@@ -18,10 +18,17 @@ public class Session {
     private final String id;
     private final Object lock = new Object();
     private ExecutionContext context;
-    private volatile Instant lastActivity = Instant.EPOCH;
+    private volatile Instant lastActivity;
+    /** Черновик истёк (в т.ч. фоновой проверкой), а пользователю об этом ещё не сказали. */
+    private boolean expiryUnreported;
 
-    public Session(String id) {
+    /**
+     * created — момент создания: lastActivity задан сразу, иначе evictIdle между computeIfAbsent и touch
+     * удалил бы только что созданную сессию (lastActivity = EPOCH).
+     */
+    public Session(String id, Instant created) {
         this.id = id;
+        this.lastActivity = created;
     }
 
     void touch(Instant now) {
@@ -34,6 +41,18 @@ public class Session {
 
     public String id() {
         return id;
+    }
+
+    /** Отметить, что черновик истёк и об этом надо сказать в следующем ответе. */
+    public void markExpiryUnreported() {
+        expiryUnreported = true;
+    }
+
+    /** true, если истечение ещё не сообщено; флаг сбрасывается — сообщаем один раз. */
+    public boolean takeExpiryUnreported() {
+        boolean was = expiryUnreported;
+        expiryUnreported = false;
+        return was;
     }
 
     public Object lock() {

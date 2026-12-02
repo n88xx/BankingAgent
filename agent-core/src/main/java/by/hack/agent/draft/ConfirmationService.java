@@ -31,14 +31,17 @@ public class ConfirmationService {
     private final Executor executor;
     private final AuditLogger audit;
     private final SessionStore sessions;
+    private final DocNumberAllocator docNumbers;
     private final Clock clock;
     private final Duration timeout;
 
-    public ConfirmationService(Executor executor, AuditLogger audit, SessionStore sessions, Clock clock,
+    public ConfirmationService(Executor executor, AuditLogger audit, SessionStore sessions,
+                               DocNumberAllocator docNumbers, Clock clock,
                                @Value("${confirmation.timeout-seconds:120}") long timeoutSeconds) {
         this.executor = executor;
         this.audit = audit;
         this.sessions = sessions;
+        this.docNumbers = docNumbers;
         this.clock = clock;
         this.timeout = Duration.ofSeconds(timeoutSeconds);
     }
@@ -91,7 +94,36 @@ public class ConfirmationService {
         draft.reject();
         executor.cancel(session.context(), "Отменено: " + reason);
         audit.event(AuditType.CONFIRMATION_REJECTED, draft, Map.of("reason", reason));
+        releaseNumber(session.context());
         return session.context();
+    }
+
+    /**
+     * Черновик не прошёл проверку, подтверждение не запрашивалось: закрываем его (REJECTED, actor=agent),
+     * чтобы UI не показал активные кнопки, и возвращаем номер документа — он так и не ушёл в банк.
+     */
+    public void closeUnconfirmable(ExecutionContext ctx) {
+        closeUnconfirmable(ctx, "черновик не прошёл проверку, подтверждение не запрашивалось");
+    }
+
+    /**
+     * Закрыть черновик агентом со своей причиной (например, внутренняя ошибка после построения черновика).
+     * Если план стоит на ожидании подтверждения — отменяем и его, чтобы трасса не говорила «ждёт подтверждения».
+     */
+    public void closeUnconfirmable(ExecutionContext ctx, String reason) {
+        PaymentDraft draft = ctx.draft();
+        draft.reject();
+        if (ctx.outcome() == ExecutionOutcome.WAITING_CONFIRMATION) {
+            executor.cancel(ctx, "Отменено: " + reason);
+        }
+        audit.event(AuditType.CONFIRMATION_REJECTED, draft, Map.of("actor", "agent", "reason", reason));
+        releaseNumber(ctx);
+    }
+
+    private void releaseNumber(ExecutionContext ctx) {
+        if (ctx != null && ctx.draft() != null) {
+            docNumbers.release(ctx.clientId(), ctx.draft().value(by.hack.agent.bank.PaydocAttr.DOC_NUMBER));
+        }
     }
 
     /** Если срок подтверждения вышел — EXPIRED + событие в журнале. true, если черновик истёк сейчас. */
@@ -101,9 +133,11 @@ public class ConfirmationService {
             return false;
         }
         draft.expire();
+        session.markExpiryUnreported();
         executor.cancel(session.context(), "Истекло время подтверждения");
         audit.event(AuditType.CONFIRMATION_EXPIRED, draft,
                 Map.of("expiresAt", String.valueOf(draft.expiresAt())));
+        releaseNumber(session.context());
         return true;
     }
 

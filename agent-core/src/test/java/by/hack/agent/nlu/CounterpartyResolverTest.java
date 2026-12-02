@@ -87,6 +87,64 @@ class CounterpartyResolverTest {
         assertThat(resolver.resolve("пиастру", List.of(piastr, ASTRA))).isEqualTo(new CounterpartyMatch.Found(piastr));
     }
 
+    /** R2: лишнее число в запросе — не молчаливое совпадение («астре 300» ≠ «ООО АСТРА»). */
+    @ParameterizedTest
+    @ValueSource(strings = {"астре 300", "300 астре", "астра 1500.50", "астре -500", "ООО Астра 2"})
+    void extraNumberInQueryIsNotFound(String query) {
+        assertThat(resolver.resolve(query, List.of(ASTRA, BELTECH))).isInstanceOf(CounterpartyMatch.NotFound.class);
+    }
+
+    @Test
+    void extraLetterWordsStillMatch() {
+        assertThat(resolver.resolve("астра сервис", List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(ASTRA));
+        assertThat(resolver.resolve("астре пожалуйста", List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(ASTRA));
+    }
+
+    /** Ревью R2, п.2: лишние слова про сумму или её изменение — не молчаливое совпадение. */
+    @ParameterizedTest
+    @ValueSource(strings = {"астре на триста", "астре на другую сумму", "астре триста", "астра на сумму",
+            "астре двести рублей", "астре на иную", "астре две тысячи", "астре больше", "астре на половину",
+            "астре пятьсот byn", "астре на сто", "астре ноль", "астре нуля", "астре ½", "астре 1½"})
+    void extraAmountWordsAreNotFound(String query) {
+        assertThat(resolver.resolve(query, List.of(ASTRA, BELTECH))).isInstanceOf(CounterpartyMatch.NotFound.class);
+    }
+
+    /** Слова-числительные, которые есть в самом названии, совпадению не мешают. */
+    @Test
+    void amountWordsInsideNameStillMatch() {
+        CounterpartyDto threeWhales = cp("cp-10", "ООО «Три кита»", "190000001");
+        assertThat(resolver.resolve("три кита", List.of(threeWhales, ASTRA)))
+                .isEqualTo(new CounterpartyMatch.Found(threeWhales));
+    }
+
+    @Test
+    void unpWithSpacesIsExactMatch() {
+        assertThat(resolver.resolve("191 111 111", List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(ASTRA));
+        assertThat(resolver.resolve("192" + (char) 0x202F + "222" + (char) 0x202F + "222", List.of(ASTRA, BELTECH)))
+                .isEqualTo(new CounterpartyMatch.Found(BELTECH));
+    }
+
+    /** Число, которое есть в названии, совпадает только точно. */
+    @Test
+    void numbersInNameMatchExactly() {
+        CounterpartyDto alfa2000 = cp("cp-8", "ООО «Альфа 2000»", "198888888");
+        CounterpartyDto energo = cp("cp-9", "Минск-Энерго 2", "199999990");
+        assertThat(resolver.resolve("альфа 2000", List.of(alfa2000, ASTRA))).isEqualTo(new CounterpartyMatch.Found(alfa2000));
+        assertThat(resolver.resolve("альфе", List.of(alfa2000, ASTRA))).isEqualTo(new CounterpartyMatch.Found(alfa2000));
+        assertThat(resolver.resolve("альфа 3000", List.of(alfa2000, ASTRA))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("альфа 200", List.of(alfa2000, ASTRA))).isInstanceOf(CounterpartyMatch.NotFound.class);
+        assertThat(resolver.resolve("минск энерго 2", List.of(energo, ASTRA))).isEqualTo(new CounterpartyMatch.Found(energo));
+        assertThat(resolver.resolve("минск энерго 2 300", List.of(energo, ASTRA))).isInstanceOf(CounterpartyMatch.NotFound.class);
+    }
+
+    /** Сквозной R2: разбор + поиск. Сумма вырезана, получатель найден, а сумму дальше отклонит SlotValidator. */
+    @Test
+    void bareAmountIsCutBeforeResolving() {
+        ParsedRequest r = parser.parse("повтори платёж астре 300");
+        assertThat(r.amount()).isEqualTo("300");
+        assertThat(resolver.resolve(r.counterparty(), List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(ASTRA));
+    }
+
     @Test
     void unpIsExactMatch() {
         assertThat(resolver.resolve("192222222", List.of(ASTRA, BELTECH))).isEqualTo(new CounterpartyMatch.Found(BELTECH));

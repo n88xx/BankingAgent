@@ -5,6 +5,7 @@ import by.hack.agent.bank.BankClient;
 import by.hack.agent.bank.BankClient.DocumentFilter;
 import by.hack.agent.bank.WriteGuard;
 import by.hack.agent.bank.dto.BalanceDto;
+import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
 import by.hack.agent.draft.DocNumberAllocator;
@@ -19,6 +20,7 @@ import by.hack.agent.nlu.CounterpartyMatch;
 import by.hack.agent.nlu.CounterpartyResolver;
 import by.hack.agent.trace.Trace;
 import by.hack.agent.validation.DraftValidator;
+import by.hack.agent.validation.IbanValidator;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -50,9 +52,8 @@ class RepeatPaymentSteps {
     private static final DateTimeFormatter DOC_DATE_FORMAT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
     private static final int PAGE_SIZE = 100;
     private static final int MAX_PAGES = 10;
-    private static final int STATUS_DRAFT = 17001;
-    private static final int STATUS_READY_TO_SIGN = 17010;
-    private static final int STATUS_REJECTED = 17050;
+    private static final int STATUS_ACCEPTED = 17020;
+    private static final int STATUS_EXECUTED = 17041;
 
     private final BankClient bank;
     private final CounterpartyResolver resolver;
@@ -147,8 +148,9 @@ class RepeatPaymentSteps {
         ctx.setLastDocument(last);
         toCounterparty.stream()
                 .filter(d -> !isAcceptedPayment(d) && byDate.compare(d, last) > 0)
-                .forEach(d -> ctx.trace().assumption("Более поздний документ " + d.id() + " в статусе «"
-                        + statusName(d) + "» не взят за основу: повторяем только принятые банком платежи"));
+                .forEach(d -> ctx.trace().assumption("Более поздний документ " + d.id()
+                        + (d.status() == null ? " без статуса" : " в статусе «" + statusName(d) + "»")
+                        + " не взят за основу: повторяем только принятые банком или исполненные платежи"));
 
         String src = "GET " + documentsPath(ctx) + " → документ " + last.id() + ", ";
         ctx.trace().fact("Последний платёж " + cp.name() + ": документ № " + nvl(last.attribute(DOC_NUMBER))
@@ -178,9 +180,13 @@ class RepeatPaymentSteps {
         return all;
     }
 
+    /** Белый список: только «Принят банком» и «Исполнен». Без статуса или с неизвестным статусом — не база. */
     private static boolean isAcceptedPayment(DocumentDto d) {
-        int status = d.status() == null ? -1 : d.status().id();
-        return status != STATUS_DRAFT && status != STATUS_READY_TO_SIGN && status != STATUS_REJECTED;
+        if (d.status() == null) {
+            return false;
+        }
+        int status = d.status().id();
+        return status == STATUS_ACCEPTED || status == STATUS_EXECUTED;
     }
 
     /**
@@ -209,6 +215,11 @@ class RepeatPaymentSteps {
         t.assumption("Повторяем платёж документа " + last.id() + " с теми же реквизитами и суммой");
         t.assumption("Дата нового документа — сегодня (" + draft.value(DOC_DATE) + "), номер — следующий после максимального ("
                 + draft.value(DOC_NUMBER) + ")");
+        String sourceAmount = last.attribute(AMOUNT);
+        if (sourceAmount != null && draft.value(AMOUNT) != null && !sourceAmount.equals(draft.value(AMOUNT))) {
+            t.assumption("Сумма «" + sourceAmount + "» из документа " + last.id() + " приведена к формату x.xx: "
+                    + draft.value(AMOUNT));
+        }
         draft.fields().stream()
                 .filter(f -> f.source() == FieldSource.AGENT && !f.key().equals(DOC_DATE) && !f.key().equals(DOC_NUMBER))
                 .forEach(f -> t.assumption("«" + f.label() + "» нет в исходном документе, подставлено стандартное значение "
@@ -220,10 +231,18 @@ class RepeatPaymentSteps {
     }
 
     // ------------------------------------------------------------------ 4
-    /** Некритичный шаг: при ошибке банка план продолжается, а в трассе появляется пробел. */
+    /**
+     * Некритичный шаг: при ошибке банка план продолжается, а в трассе появляется пробел.
+     * Сначала сверяет счёт и УНП плательщика с профилем клиента (DAY2 J1.7): расхождение — предупреждение,
+     * не блокировка (в данных банка счета в документах и в профиле расходятся). Остаток чужого счёта
+     * не запрашивается.
+     */
     private StepResult checkBalance(ExecutionContext ctx) {
         PaymentDraft draft = ctx.draft();
         String account = draft.value(CUSTOMER_ACCOUNT);
+        if (!checkPayerAgainstProfile(ctx, draft, account)) {
+            return StepResult.ok();
+        }
         if (account == null) {
             ctx.trace().gap("Не знаю счёт плательщика, остаток не проверен");
             return StepResult.ok();
@@ -248,10 +267,55 @@ class RepeatPaymentSteps {
             String msg = "Суммы " + amount.toPlainString() + " больше остатка " + available.toPlainString()
                     + currency + ": банк может отклонить платёж";
             ctx.trace().gap(msg);
-            draft.markError(AMOUNT, "Больше остатка на счёте (" + available.toPlainString() + ")");
+            addFieldError(draft, AMOUNT, "Больше остатка на счёте (" + available.toPlainString() + ")");
         }
         ctx.trace().assumption("Остаток на момент проверки; к моменту исполнения он может измениться");
         return StepResult.ok();
+    }
+
+    /**
+     * Сверка счёта и УНП плательщика с GET /clients/{id}.
+     * @return false, если счёт плательщика не из профиля клиента и остаток запрашивать не нужно
+     */
+    private boolean checkPayerAgainstProfile(ExecutionContext ctx, PaymentDraft draft, String account) {
+        ClientDto client;
+        try {
+            client = bank.getClient(ctx.clientId());
+        } catch (BankApiException e) {
+            ctx.trace().gap("Не удалось проверить счёт плательщика по профилю клиента: банк ответил ошибкой "
+                    + (e.status() == 0 ? "(нет ответа)" : String.valueOf(e.status())));
+            return true;
+        }
+        String src = "GET /api/v1/clients/" + ctx.clientId() + " → ";
+        boolean ownAccount = true;
+        if (account != null) {
+            String normalized = IbanValidator.normalize(account);
+            List<String> accounts = client.accounts() == null ? List.of() : client.accounts();
+            if (accounts.stream().anyMatch(a -> IbanValidator.normalize(a).equals(normalized))) {
+                ctx.trace().fact("Счёт плательщика " + account + " есть в профиле клиента", src + "accounts");
+            } else {
+                ownAccount = false;
+                addFieldError(draft, CUSTOMER_ACCOUNT, "Предупреждение: счёта нет в профиле клиента ("
+                        + (accounts.isEmpty() ? "счета не указаны" : String.join(", ", accounts))
+                        + "), проверьте счёт списания");
+                ctx.trace().gap("Счёт плательщика " + account + " из прошлого документа не найден в профиле клиента; "
+                        + "остаток не проверен: счёт не из профиля клиента");
+            }
+        }
+        String payerUnp = draft.value(CUSTOMER_UNP);
+        if (payerUnp != null && client.unp() != null && !payerUnp.trim().equals(client.unp().trim())) {
+            addFieldError(draft, CUSTOMER_UNP, "Предупреждение: УНП не совпадает с профилем клиента (" + client.unp() + ")");
+            ctx.trace().gap("УНП плательщика в прошлом документе (" + payerUnp.trim()
+                    + ") не совпадает с профилем клиента (" + client.unp() + ")");
+        }
+        return ownAccount;
+    }
+
+    /** Добавить ошибку к полю, не потеряв уже отмеченную (например, предупреждение предвалидации). */
+    private static void addFieldError(PaymentDraft draft, String key, String error) {
+        DraftField field = draft.field(key);
+        String existing = field == null ? null : field.error();
+        draft.markError(key, existing == null || existing.isBlank() ? error : existing + "; " + error);
     }
 
     // ------------------------------------------------------------------ 5

@@ -25,4 +25,19 @@ public class DocNumberAllocator {
         lastIssued.put(clientId, next);
         return next.toString();
     }
+
+    /**
+     * Черновик отменён / истёк / не прошёл проверку — номер в банк не ушёл. Если это последний выданный номер,
+     * он возвращается, чтобы в нумерации не было дыр. Номер из середины (уже выдан следующий) не возвращается:
+     * иначе два черновика получили бы один номер.
+     */
+    public synchronized void release(long clientId, String number) {
+        if (number == null || !number.trim().matches("\\d+")) {
+            return;
+        }
+        BigInteger n = new BigInteger(number.trim());
+        if (n.equals(lastIssued.get(clientId))) {
+            lastIssued.put(clientId, n.subtract(BigInteger.ONE));
+        }
+    }
 }

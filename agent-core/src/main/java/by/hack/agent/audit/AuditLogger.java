@@ -98,11 +98,24 @@ public class AuditLogger {
         return TS.format(clock.instant());
     }
 
+    /**
+     * Сначала файл, потом память. В строгом режиме событие, не попавшее в файл, не попадает и в память:
+     * иначе GET /api/audit показал бы CONFIRMATION_GRANTED или попытку записи, которых на деле не было.
+     * Нестрогое событие при сбое файла остаётся в памяти (журнал хотя бы в UI).
+     */
     private synchronized AuditEvent write(AuditEvent event, boolean strict) {
+        boolean written = writeFile(event);
+        if (!written && strict) {
+            throw new AuditUnavailableException(event.type());
+        }
         events.add(event);
         if (events.size() > MAX_IN_MEMORY) {
             events.remove(0);
         }
+        return event;
+    }
+
+    private boolean writeFile(AuditEvent event) {
         try {
             String line = mapper.writeValueAsString(event) + "\n";
             Path parent = file.toAbsolutePath().getParent();
@@ -110,12 +123,10 @@ public class AuditLogger {
                 Files.createDirectories(parent);
             }
             Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            return true;
         } catch (IOException e) {
             log.error("Аудит: не удалось записать событие {} в {}: {}", event.type(), file, e.getMessage());
-            if (strict) {
-                throw new AuditUnavailableException(event.type());
-            }
+            return false;
         }
-        return event;
     }
 }

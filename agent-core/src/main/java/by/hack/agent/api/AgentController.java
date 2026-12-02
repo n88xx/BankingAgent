@@ -25,7 +25,8 @@ import java.util.regex.Pattern;
 
 /**
  * REST для UI, контракт B (CLAUDE.md 7). Все POST возвращают AgentResponse.
- * 400 — битый запрос (нет sessionId / hash), 404 — нет такого черновика, 409 — хеш не совпал или черновик
+ * 400 — битый запрос (sessionId не UUID, hash не 64 hex, draftId не «d-» + 8 hex), 413 — тело больше 16 КБ
+ * (RequestSizeLimitFilter), 404 — нет такого черновика, 409 — хеш не совпал или черновик
  * не ждёт подтверждения. Ошибки самого агента — HTTP 200 и kind=ERROR, без стектрейса.
  */
 @RestController
@@ -36,6 +37,10 @@ public class AgentController {
     /** sessionId — UUID из crypto.randomUUID() в UI; произвольные строки не принимаем. */
     private static final Pattern UUID_FORMAT =
             Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+    /** hash черновика — SHA-256 hex (контракт D). */
+    private static final Pattern HASH_FORMAT = Pattern.compile("[0-9a-fA-F]{64}");
+    /** id черновика в формате DraftBuilder: «d-» + 8 hex. */
+    private static final Pattern DRAFT_ID_FORMAT = Pattern.compile("d-[0-9a-f]{8}");
     static final int MAX_TEXT_LENGTH = 1000;
 
     public record ChatRequest(String sessionId, String text) {}
@@ -60,21 +65,29 @@ public class AgentController {
             return badRequest("sessionId должен быть UUID.");
         }
         if (request.text() != null && request.text().length() > MAX_TEXT_LENGTH) {
-            return badRequest("Сообщение слишком длинное: максимум " + MAX_TEXT_LENGTH + " символов.");
+            return badRequest(request.sessionId(), "Сообщение слишком длинное: максимум " + MAX_TEXT_LENGTH
+                    + " символов. Запрос не обработан.");
         }
         return toEntity(agent.chat(request.sessionId(), request.text() == null ? "" : request.text()));
     }
 
     @PostMapping("/drafts/{draftId}/confirm")
     public ResponseEntity<AgentResponse> confirm(@PathVariable String draftId, @RequestBody ConfirmRequest request) {
-        if (!isUuid(request.sessionId()) || isBlank(request.hash())) {
-            return badRequest("Для подтверждения нужны sessionId (UUID) и hash черновика.");
+        if (!isDraftId(draftId)) {
+            return badRequest(request.sessionId(), "Некорректный id черновика.");
+        }
+        if (!isUuid(request.sessionId()) || !matches(HASH_FORMAT, request.hash())) {
+            return badRequest(request.sessionId(),
+                    "Для подтверждения нужны sessionId (UUID) и hash черновика (64 шестнадцатеричных символа).");
         }
         return toEntity(agent.confirm(request.sessionId(), draftId, request.hash()));
     }
 
     @PostMapping("/drafts/{draftId}/reject")
     public ResponseEntity<AgentResponse> reject(@PathVariable String draftId, @RequestBody RejectRequest request) {
+        if (!isDraftId(draftId)) {
+            return badRequest(request.sessionId(), "Некорректный id черновика.");
+        }
         if (!isUuid(request.sessionId())) {
             return badRequest("sessionId должен быть UUID.");
         }
@@ -91,6 +104,11 @@ public class AgentController {
 
     @ExceptionHandler({HttpMessageNotReadableException.class, MissingServletRequestParameterException.class})
     public ResponseEntity<AgentResponse> malformed(Exception e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof RequestSizeLimitFilter.PayloadTooLargeException) {
+                return ResponseEntity.status(413).body(composer.badRequest(RequestSizeLimitFilter.TOO_LARGE_MESSAGE));
+            }
+        }
         return badRequest("Некорректный запрос: " + (e instanceof MissingServletRequestParameterException m
                 ? "нет параметра " + m.getParameterName() : "тело не является корректным JSON") + ".");
     }
@@ -108,7 +126,9 @@ public class AgentController {
             return badRequest("Некорректный запрос: неверный тип параметра.");
         }
         log.error("Необработанная ошибка API", e);
-        return ResponseEntity.ok(composer.internalError());
+        // сессия и момент сбоя здесь неизвестны: ошибка могла случиться и после записи в банк (например, при
+        // сериализации ответа или Error, обёрнутый Spring) — поэтому не утверждаем «в банк ничего не отправлено»
+        return ResponseEntity.ok(composer.internalErrorUnknownState());
     }
 
     private static boolean isUuid(String s) {
@@ -123,7 +143,22 @@ public class AgentController {
         return ResponseEntity.badRequest().body(composer.badRequest(message));
     }
 
-    private static boolean isBlank(String s) {
-        return s == null || s.isBlank();
+    /**
+     * 400 при известном и валидном sessionId: ответ несёт висящий черновик сессии (если он есть), иначе UI
+     * по последнему ответу уберёт карточку и кнопку подтверждения (R3).
+     */
+    private ResponseEntity<AgentResponse> badRequest(String sessionId, String message) {
+        if (!isUuid(sessionId)) {
+            return badRequest(message);
+        }
+        return toEntity(agent.badRequest(sessionId, message));
+    }
+
+    private static boolean isDraftId(String s) {
+        return matches(DRAFT_ID_FORMAT, s);
+    }
+
+    private static boolean matches(Pattern p, String s) {
+        return s != null && p.matcher(s).matches();
     }
 }
