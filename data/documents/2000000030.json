@@ -1,0 +1,281 @@
+[
+  {
+    "id": 20096301,
+    "docType": "PAYDOCBY",
+    "attributes": [
+      {
+        "enumName": "COMMON_COLUMNS_DOC_NUMBER",
+        "value": "30001"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_DATE",
+        "value": "08.10.2026"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_AMOUNT",
+        "value": "15000.00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT",
+        "value": "BY03BPSB30120000000000300001"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_UNP",
+        "value": "291234594"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE",
+        "value": "933"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT",
+        "value": "ООО «Каппа Агро»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER",
+        "value": "200000173"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT",
+        "value": "BY62BPSB30120000000000001731"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC",
+        "value": "BPSBBY2X"
+      },
+      {
+        "enumName": "CONTRAGENT_BANK_NAME",
+        "value": "ОАО «Сбер Банк»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE",
+        "value": "112"
+      },
+      {
+        "enumName": "PAYMENT_PURPOSE",
+        "value": "Оплата за сельхозпродукцию по договору №21"
+      },
+      {
+        "enumName": "PAYMENT_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "PAYMENT_URGENCY",
+        "value": "21"
+      },
+      {
+        "enumName": "CHARGES_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_REFERENCE",
+        "value": "REF20096301"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_RECEIVED",
+        "value": "08.10.2026 10:15:00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_EXECUTION",
+        "value": "08.10.2026 12:30:00"
+      }
+    ],
+    "status": {
+      "id": 17041,
+      "name": "Исполнен",
+      "businessDescription": null,
+      "iconName": "Success",
+      "statusColor": "#21A19A"
+    },
+    "customerCreatorId": 30700047,
+    "postClientCreatorId": 1100000025,
+    "serviceType": "MOBILE_CLIENT",
+    "isFavorite": false
+  },
+  {
+    "id": 20096302,
+    "docType": "PAYDOCBY",
+    "attributes": [
+      {
+        "enumName": "COMMON_COLUMNS_DOC_NUMBER",
+        "value": "30002"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_DATE",
+        "value": "08.11.2026"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_AMOUNT",
+        "value": "16200.00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT",
+        "value": "BY03BPSB30120000000000300001"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_UNP",
+        "value": "291234594"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE",
+        "value": "933"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT",
+        "value": "ООО «Каппа Агро»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER",
+        "value": "200000173"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT",
+        "value": "BY62BPSB30120000000000001731"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC",
+        "value": "BPSBBY2X"
+      },
+      {
+        "enumName": "CONTRAGENT_BANK_NAME",
+        "value": "ОАО «Сбер Банк»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE",
+        "value": "112"
+      },
+      {
+        "enumName": "PAYMENT_PURPOSE",
+        "value": "Оплата за сельхозпродукцию по договору №21"
+      },
+      {
+        "enumName": "PAYMENT_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "PAYMENT_URGENCY",
+        "value": "21"
+      },
+      {
+        "enumName": "CHARGES_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_REFERENCE",
+        "value": "REF20096302"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_RECEIVED",
+        "value": "08.11.2026 10:15:00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_EXECUTION",
+        "value": "08.11.2026 12:30:00"
+      }
+    ],
+    "status": {
+      "id": 17041,
+      "name": "Исполнен",
+      "businessDescription": null,
+      "iconName": "Success",
+      "statusColor": "#21A19A"
+    },
+    "customerCreatorId": 30700047,
+    "postClientCreatorId": 1100000025,
+    "serviceType": "MOBILE_CLIENT",
+    "isFavorite": false
+  },
+  {
+    "id": 20096303,
+    "docType": "PAYDOCBY",
+    "attributes": [
+      {
+        "enumName": "COMMON_COLUMNS_DOC_NUMBER",
+        "value": "30003"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_DATE",
+        "value": "15.11.2026"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_AMOUNT",
+        "value": "149.00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT",
+        "value": "BY03BPSB30120000000000300001"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_UNP",
+        "value": "291234594"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE",
+        "value": "933"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT",
+        "value": "ООО «Дельта Связь»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER",
+        "value": "200000131"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT",
+        "value": "BY45ALFA30120000000000001311"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC",
+        "value": "ALFABY2X"
+      },
+      {
+        "enumName": "CONTRAGENT_BANK_NAME",
+        "value": "ЗАО «Альфа-Банк»"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE",
+        "value": "112"
+      },
+      {
+        "enumName": "PAYMENT_PURPOSE",
+        "value": "Услуги связи за ноябрь 2026"
+      },
+      {
+        "enumName": "PAYMENT_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "PAYMENT_URGENCY",
+        "value": "21"
+      },
+      {
+        "enumName": "CHARGES_TYPE",
+        "value": "1"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DOC_REFERENCE",
+        "value": "REF20096303"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_RECEIVED",
+        "value": "15.11.2026 10:15:00"
+      },
+      {
+        "enumName": "COMMON_COLUMNS_DATE_EXECUTION",
+        "value": "15.11.2026 12:30:00"
+      }
+    ],
+    "status": {
+      "id": 17041,
+      "name": "Исполнен",
+      "businessDescription": null,
+      "iconName": "Success",
+      "statusColor": "#21A19A"
+    },
+    "customerCreatorId": 30700047,
+    "postClientCreatorId": 1100000025,
+    "serviceType": "MOBILE_CLIENT",
+    "isFavorite": false
+  }
+]

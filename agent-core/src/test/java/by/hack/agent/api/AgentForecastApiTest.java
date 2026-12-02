@@ -57,6 +57,7 @@ class AgentForecastApiTest {
     @TestConfiguration
     static class StubForecast {
         @Bean
+        @org.springframework.context.annotation.Primary
         ForecastPlanFactory forecastPlanFactory(@Lazy BankClient bank) {
             return () -> List.of(
                     new Step("Получить остатки", ctx -> {

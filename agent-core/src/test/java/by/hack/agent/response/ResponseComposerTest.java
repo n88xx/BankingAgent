@@ -150,7 +150,8 @@ class ResponseComposerTest {
 
         AgentResponse unsupported = composer.unsupported(Intent.BALANCE, null);
         assertThat(unsupported.draft()).isNull();
-        assertThat(unsupported.suggestions()).containsExactly(ResponseComposer.EXAMPLE);
+        assertThat(unsupported.suggestions()).containsExactlyElementsOf(ResponseComposer.CAPABILITY_EXAMPLES);
+        assertThat(unsupported.reply()).contains("черновик нового платежа").contains("остаток").contains("хватит ли денег");
 
         AgentResponse error = composer.internalError(null);
         assertThat(error.draft()).isNull();
