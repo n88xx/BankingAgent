@@ -187,6 +187,19 @@ class AgentLookupApiTest {
         assertThat(latest.get("assumptions").toString()).contains("беру последний по дате платёж");
     }
 
+    /** Без реализации прогноза (J2): честное «пока недоступен», ни одной выдуманной цифры, пробел в трассе. */
+    @Test
+    void forecastWithoutImplementationIsHonest() throws Exception {
+        String s = UUID.randomUUID().toString();
+        JsonNode r = chat(s, "хватит денег до конца месяца?");
+        assertThat(r.get("kind").asText()).isEqualTo("ANSWER");
+        assertThat(r.get("reply").asText()).contains("Прогноз пока недоступен").doesNotContainPattern("\\d");
+        assertThat(r.get("gaps").toString()).contains("модуль прогноза не подключён");
+        assertThat(r.get("suggestions").toString()).contains("Какой у меня остаток?");
+        JsonNode why = chat(s, "почему?");
+        assertThat(why.get("reply").asText()).contains("модуль прогноза не подключён");
+    }
+
     @Test
     void documentsUnavailableForSearch() throws Exception {
         faults.fail("documents", 500);
