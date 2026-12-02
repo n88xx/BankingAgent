@@ -386,7 +386,7 @@ class FallbackParserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "   ", "сколько денег на счёте", "дайте выписку", "окно", "надо подумать"})
+    @ValueSource(strings = {"", "   ", "дайте выписку", "окно", "надо подумать"})
     void unknown(String text) {
         assertThat(parser.parse(text)).isEqualTo(ParsedRequest.of(Intent.UNKNOWN));
     }

@@ -143,6 +143,7 @@ public class FallbackParser {
     private static final Pattern DOC_NUMBER_LIKE = Pattern.compile("\\d{7,}");
 
     private final Clock clock;
+    private final OperationParser operations;
 
     public FallbackParser() {
         this(Clock.systemUTC());
@@ -151,6 +152,7 @@ public class FallbackParser {
     @Autowired
     public FallbackParser(Clock clock) {
         this.clock = clock;
+        this.operations = new OperationParser(this::today);
     }
 
     public ParsedRequest parse(String text) {
@@ -170,7 +172,22 @@ public class FallbackParser {
         if (EXPLAIN.matcher(t).find()) {
             return ParsedRequest.of(Intent.EXPLAIN);
         }
+        Intent operation = OperationParser.detect(t);
+        if (operation != null) {
+            return operations.parse(operation, t);
+        }
         return ParsedRequest.of(Intent.UNKNOWN);
+    }
+
+    /**
+     * Слоты сообщения, которое продолжает уточнение без явного интента («5000 астре, оплата по договору»):
+     * intent = UNKNOWN, слоты по контракту E. Вызывает AgentService, когда в сессии ждёт уточнение.
+     */
+    public ParsedRequest parseContinuation(String text) {
+        if (text == null || text.isBlank()) {
+            return ParsedRequest.of(Intent.UNKNOWN);
+        }
+        return operations.continuation(text.strip());
     }
 
     /**
