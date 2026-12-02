@@ -28,6 +28,7 @@ public class Planner {
     public Optional<Plan> planFor(Intent intent) {
         return switch (intent) {
             case REPEAT_PAYMENT -> Optional.of(new Plan(intent, repeatPayment.steps()));
+            case CREATE_PAYMENT -> Optional.of(new Plan(intent, repeatPayment.createSteps()));
             default -> Optional.empty();
         };
     }

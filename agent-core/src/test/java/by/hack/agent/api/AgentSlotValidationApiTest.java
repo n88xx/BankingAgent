@@ -89,33 +89,34 @@ class AgentSlotValidationApiTest {
 
         JsonNode r = chat(s, "переведи -500 астре");
         assertThat(r.get("kind").asText()).isEqualTo("CLARIFICATION");
-        // ошибка слота названа, и честно сказано, что и после исправления операция не будет выполнена
-        assertThat(r.get("reply").asText()).contains("Сумма должна быть больше нуля")
-                .contains("пока не умею").contains("черновик не создан, в банк ничего не отправлено");
+        // ошибка слота названа, просим исправить (новый платёж агент выполняет с задачи 4)
+        assertThat(r.get("reply").asText()).contains("Сумма должна быть больше нуля").contains("Исправьте")
+                .contains("Черновик не создан, в банк ничего не отправлено").doesNotContain("пока не умею");
         assertThat(r.get("draft").isNull()).isTrue();
-        assertThat(r.get("suggestions")).extracting(JsonNode::asText).containsExactly("Повтори последний платёж астра");
+        assertThat(r.get("suggestions")).isEmpty();
 
         List<AuditEvent> asked = events(s, AuditType.CLARIFICATION_ASKED);
         assertThat(asked).hasSize(1);
         assertThat(asked.get(0).details()).containsEntry("reason", "slot_invalid")
                 .containsEntry("intent", "CREATE_PAYMENT").containsEntry("slots", List.of("amount"))
-                .containsEntry("supported", false);
+                .containsEntry("supported", true);
         // ни одного вызова банка, плана нет
         assertThat(events(s, AuditType.API_CALL)).isEmpty();
         assertThat(events(s, AuditType.PLAN_BUILT)).isEmpty();
     }
 
     @Test
-    void createPaymentWithValidAmountIsStillUnsupported() throws Exception {
+    void createPaymentWithoutPurposeAsksForIt() throws Exception {
         String s = UUID.randomUUID().toString();
         parsesAs("переведи 500 астре", new ParsedRequest(Intent.CREATE_PAYMENT, "астре", "500", null, null, null, null));
 
         JsonNode r = chat(s, "переведи 500 астре");
         assertThat(r.get("kind").asText()).isEqualTo("CLARIFICATION");
-        assertThat(r.get("reply").asText()).contains("Этого я пока не умею");
+        assertThat(r.get("reply").asText()).contains("назначение платежа");
         assertThat(r.get("draft").isNull()).isTrue();
         assertThat(events(s, AuditType.CLARIFICATION_ASKED).get(0).details())
-                .containsEntry("reason", "unsupported_intent").containsEntry("intent", "CREATE_PAYMENT");
+                .containsEntry("reason", "slot_missing").containsEntry("intent", "CREATE_PAYMENT")
+                .containsEntry("missing", List.of("purpose"));
         assertThat(events(s, AuditType.API_CALL)).isEmpty();
     }
 
@@ -145,7 +146,7 @@ class AgentSlotValidationApiTest {
 
         JsonNode r = chat(s, "переведи -500 астре");
         assertThat(r.get("kind").asText()).isEqualTo("CLARIFICATION");
-        assertThat(r.get("reply").asText()).contains("больше нуля").contains("пока не умею")
+        assertThat(r.get("reply").asText()).contains("больше нуля").contains("Новый черновик не создан")
                 .contains("по-прежнему ждёт подтверждения");
         assertThat(r.get("suggestions").size()).isZero();
         assertThat(r.get("draft").get("id").asText()).isEqualTo(draft.get("id").asText());

@@ -277,8 +277,8 @@ public class AgentService {
             List<String> slots = missing.stream().map(SlotValidator.SlotProblem::slot).toList();
             String reason = "Не хватало: " + missing.stream().map(SlotValidator.SlotProblem::problem)
                     .collect(java.util.stream.Collectors.joining(", ")) + ". "
-                    + slots.stream().map(SlotValidator::whyNeeded).map(AgentService::capitalize)
-                    .collect(java.util.stream.Collectors.joining("; ")) + ". Угадывать эти значения я не вправе: "
+                    + capitalize(slots.stream().map(SlotValidator::whyNeeded)
+                    .collect(java.util.stream.Collectors.joining("; "))) + ". Угадывать эти значения я не вправе: "
                     + "это решение владельца денег, поэтому спросил.";
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("reason", "slot_missing");

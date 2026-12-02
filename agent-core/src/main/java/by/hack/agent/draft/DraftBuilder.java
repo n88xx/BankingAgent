@@ -91,6 +91,41 @@ public class DraftBuilder {
     }
 
     /**
+     * Черновик нового платежа (CREATE_PAYMENT): реквизиты получателя из справочника контрагентов и счёт / УНП
+     * плательщика из профиля клиента — source=API; сумма и назначение из запроса — source=AGENT (их назвал
+     * пользователь, агент их только перенёс); коды по умолчанию — AGENT. Нет значения — MISSING.
+     */
+    public PaymentDraft forNewPayment(by.hack.agent.bank.dto.CounterpartyDto cp, String amount, String purpose,
+                                      String payerAccount, String payerUnp, LocalDate today, String docNumber,
+                                      Long customerCreatorId) {
+        List<DraftField> fields = new ArrayList<>();
+        fields.add(new DraftField(DOC_NUMBER, "Номер документа", docNumber, FieldSource.AGENT, null));
+        fields.add(new DraftField(DOC_DATE, "Дата документа", today.format(DOC_DATE_FORMAT), FieldSource.AGENT, null));
+        Map<String, String> api = new LinkedHashMap<>();
+        api.put(CONTRAGENT, cp.name());
+        api.put(CONTRAGENT_UNP, cp.unp());
+        api.put(CONTRAGENT_ACCOUNT, cp.account());
+        api.put(CONTRAGENT_BANK_BIC, cp.bic());
+        api.put(CONTRAGENT_BANK_NAME, cp.bank());
+        api.put(CUSTOMER_ACCOUNT, payerAccount);
+        api.put(CUSTOMER_UNP, payerUnp);
+        Map<String, String> agent = Map.of(AMOUNT, amount == null ? "" : normalizeAmount(amount.strip()),
+                PAYMENT_PURPOSE, purpose == null ? "" : purpose.strip());
+        COPIED.forEach((key, label) -> {
+            String value = api.containsKey(key) ? api.get(key) : agent.get(key);
+            FieldSource source = api.containsKey(key) ? FieldSource.API : FieldSource.AGENT;
+            if (value != null && !value.isBlank()) {
+                fields.add(new DraftField(key, label, value, source, null));
+            } else if (DEFAULTS.containsKey(key)) {
+                fields.add(new DraftField(key, label, DEFAULTS.get(key), FieldSource.AGENT, null));
+            } else {
+                fields.add(new DraftField(key, label, null, FieldSource.MISSING, "Нужно заполнить"));
+            }
+        });
+        return new PaymentDraft("d-" + UUID.randomUUID().toString().substring(0, 8), fields, customerCreatorId);
+    }
+
+    /**
      * Сумма к формату контракта «x.xx» ("5000" → "5000.00") до создания черновика: хеш считается от того же
      * значения, что уйдёт в банк. Невалидная сумма (минус, запятая, слишком длинная) остаётся как есть —
      * её заблокирует DraftValidator.

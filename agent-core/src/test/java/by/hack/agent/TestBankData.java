@@ -17,6 +17,11 @@ public final class TestBankData {
     /** Валидные IBAN (mod 97), совпадают со справочником контрагентов. */
     public static final String ASTRA_ACCOUNT = "BY45BPSB30120000000000000000";
     public static final String BELTECH_ACCOUNT = "BY18BPSB30120000000000000001";
+    /**
+     * Невалидный IBAN (mod 97) из реальных данных — счёт УП БЕЛТЕХСЕРВИС (PLAN.md §6). В тестах у контрагента
+     * «ЧУП Гамматех», без истории платежей: на нём сценарий 9 «новый платёж получателю с опечаткой в IBAN».
+     */
+    public static final String BROKEN_IBAN = "BY86AKBB30120000012340000000";
 
     private TestBankData() {
     }
@@ -47,8 +52,10 @@ public final class TestBankData {
                 [ { "counterparty_id": "cp-1", "name": "ООО \\"АСТРА\\"", "unp": "191111111",
                     "account": "BY45BPSB30120000000000000000", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
                   { "counterparty_id": "cp-2", "name": "УП Белтехсервис", "unp": "192222222",
-                    "account": "BY18BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" } ]
-                """);
+                    "account": "BY18BPSB30120000000000000001", "bank": "ОАО \\"БПС-Сбербанк\\"", "bic": "BPSBBY2X" },
+                  { "counterparty_id": "cp-3", "name": "ЧУП Гамматех", "unp": "193333333",
+                    "account": "%s", "bank": "ОАО \\"АСБ Беларусбанк\\"", "bic": "AKBBBY2X" } ]
+                """.formatted(BROKEN_IBAN));
         file(dir, "documents/2000000020.json", "[" + String.join(",",
                 doc(20095190, "105", "01.10.2026", "3000.00", "ООО \\\"АСТРА\\\"", "191111111", ASTRA_ACCOUNT),
                 doc(20095191, "112", "10.11.2026", "5000.00", "ООО \\\"АСТРА\\\"", "191111111", ASTRA_ACCOUNT),

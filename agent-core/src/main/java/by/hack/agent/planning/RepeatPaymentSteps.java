@@ -41,6 +41,7 @@ class RepeatPaymentSteps {
 
     static final String FIND_COUNTERPARTY = "Найти контрагента в справочнике";
     static final String FIND_LAST_PAYMENT = "Найти последний платёж";
+    static final String CHECK_REQUISITES = "Проверить реквизиты";
     static final String BUILD_DRAFT = "Сформировать черновик";
     static final String CHECK_BALANCE = "Проверить остаток";
     static final String WAIT_CONFIRMATION = "Ожидание подтверждения";
@@ -83,16 +84,49 @@ class RepeatPaymentSteps {
                 new Step(SIGN_DOCUMENT, this::signDocument));
     }
 
+    /**
+     * Новый платёж (CREATE_PAYMENT): получатель из справочника → счёт плательщика из профиля → черновик из
+     * справочника, профиля и запроса → остаток → подтверждение → те же шаги записи, что у повтора.
+     */
+    List<Step> createSteps() {
+        return List.of(
+                new Step(FIND_COUNTERPARTY, ctx -> findCounterparty(ctx, name -> name)),
+                new Step(CHECK_REQUISITES, this::checkRequisites),
+                new Step(BUILD_DRAFT, this::buildNewDraft),
+                new Step(CHECK_BALANCE, this::checkBalance),
+                new Step(WAIT_CONFIRMATION, this::waitConfirmation),
+                new Step(CREATE_DOCUMENT, this::createDocument),
+                new Step(FILL_DOCUMENT, this::fillDocument),
+                new Step(SIGN_DOCUMENT, this::signDocument));
+    }
+
     // ------------------------------------------------------------------ 1
     private StepResult findCounterparty(ExecutionContext ctx) {
+        return findCounterparty(ctx, name -> "Повтори последний платёж " + name);
+    }
+
+    /**
+     * Поиск получателя в справочнике. suggestion — как подсказать найденных кандидатов (для повтора — командой
+     * «Повтори последний платёж X», для нового платежа — просто названием: оно продолжит ожидающее уточнение).
+     * Справочник недоступен — альтернатива «попробуйте позже», без стектрейса (DAY2 J1.10).
+     */
+    StepResult findCounterparty(ExecutionContext ctx, java.util.function.Function<String, String> suggestion) {
         String query = ctx.request().counterparty();
         if (query == null || query.isBlank()) {
             ctx.trace().gap("В запросе не указан получатель платежа");
             ctx.suggest("Повтори последний платёж <название контрагента>");
+            ctx.trace().clarification("В запросе не было получателя: без него не знаю, чей платёж повторить, "
+                    + "а выбирать получателя за вас я не вправе");
             return StepResult.empty("Не понял, чей платёж повторить: укажите получателя.");
         }
-        List<CounterpartyDto> directory = bank.getCounterparties(ctx.clientId(), null, null);
         String source = "GET " + counterpartiesPath(ctx);
+        List<CounterpartyDto> directory;
+        try {
+            directory = bank.getCounterparties(ctx.clientId(), null, null);
+        } catch (BankApiException e) {
+            return bankUnavailable(ctx, source, e, "найти получателя «" + query + "» в справочнике контрагентов",
+                    "Не могу найти получателя: справочник контрагентов сейчас недоступен. Попробуйте позже");
+        }
         return switch (resolver.resolve(query, directory)) {
             case CounterpartyMatch.Found found -> {
                 CounterpartyDto cp = found.counterparty();
@@ -107,22 +141,104 @@ class RepeatPaymentSteps {
             }
             case CounterpartyMatch.NotFound nf -> {
                 ctx.trace().gap("Контрагента «" + query + "» нет в справочнике клиента");
-                nf.candidates().forEach(c -> ctx.suggest("Повтори последний платёж " + c.name()));
-                yield StepResult.empty("Не нашёл «" + query + "» в справочнике контрагентов.");
+                ctx.trace().clarification("Получателя «" + query + "» нет в справочнике контрагентов клиента ("
+                        + source + "). Реквизиты беру только из справочника, поэтому без известного получателя "
+                        + "платёж не готовлю");
+                nf.candidates().forEach(c -> ctx.suggest(suggestion.apply(c.name())));
+                yield StepResult.empty("Не нашёл «" + query + "» в справочнике контрагентов."
+                        + (nf.candidates().isEmpty() ? "" : " Выберите получателя из подсказок или назовите другого."));
             }
             case CounterpartyMatch.Ambiguous amb -> {
-                ctx.trace().gap("Под «" + query + "» подходят несколько контрагентов: "
-                        + amb.options().stream().map(CounterpartyDto::name).collect(Collectors.joining(", ")));
-                amb.options().forEach(c -> ctx.suggest("Повтори последний платёж " + c.name()));
+                String names = amb.options().stream().map(CounterpartyDto::name).collect(Collectors.joining(", "));
+                ctx.trace().gap("Под «" + query + "» подходят несколько контрагентов: " + names);
+                ctx.trace().clarification("Под «" + query + "» подходят несколько контрагентов (" + names
+                        + "): выбрать получателя за вас я не вправе");
+                amb.options().forEach(c -> ctx.suggest(suggestion.apply(c.name())));
                 yield StepResult.empty("Под «" + query + "» подходят несколько контрагентов, уточните какой.");
             }
         };
     }
 
+    /**
+     * Ошибка GET банка, после которой шаг продолжать нельзя (AuditingBankClient уже повторил 5xx / таймаут один раз):
+     * пробел и причина в трассе (для «почему не получилось?»), пользователю — что не сделано и что можно сделать.
+     * Вызывается только до подтверждения, поэтому «в банк ничего не отправлено» здесь всегда верно.
+     */
+    static StepResult bankUnavailable(ExecutionContext ctx, String endpoint, BankApiException e, String notDone,
+                                      String userMessage) {
+        boolean retried = e.status() == 0 || e.status() >= 500;
+        String code = e.status() == 0 ? "«нет ответа» (таймаут)" : String.valueOf(e.status());
+        ctx.trace().gap("Вызов " + endpoint + " завершился ошибкой " + code + (retried ? " и после повторной попытки" : "")
+                + ": не удалось " + notDone);
+        ctx.trace().failure("Вызов " + endpoint + " вернул ошибку " + code + (retried ? " дважды (повторил один раз)" : "")
+                + ". Не сделано: " + notDone + ". В банк ничего не отправлено");
+        return StepResult.failed(userMessage + ". В банк ничего не отправлено.");
+    }
+
+    // ------------------------------------------------------------------ 2 (новый платёж)
+    /**
+     * Реквизиты: получатель из справочника (факт с источником), счёт плательщика из профиля клиента (R1, общий
+     * выбор). Корректность IBAN / BIC проверит DraftValidator на следующем шаге — ошибка будет у поля.
+     */
+    private StepResult checkRequisites(ExecutionContext ctx) {
+        CounterpartyDto cp = ctx.counterparty();
+        ctx.trace().fact("Реквизиты получателя из справочника: счёт " + nvl(cp.account()) + ", BIC " + nvl(cp.bic())
+                        + ", банк " + nvl(cp.bank()),
+                "GET " + counterpartiesPath(ctx) + " → counterparty_id=" + cp.counterpartyId() + ", account, bic, bank");
+        return payers.choose(ctx, null);
+    }
+
+    // ------------------------------------------------------------------ 3 (новый платёж)
+    private StepResult buildNewDraft(ExecutionContext ctx) {
+        List<DocumentDto> payments;
+        try {
+            payments = loadAllPayments(ctx);
+        } catch (BankApiException e) {
+            // номер документа — предложение агента; без истории предлагаем 1 и честно пишем об этом
+            ctx.trace().gap("История документов недоступна (ошибка " + (e.status() == 0 ? "«нет ответа»" : e.status())
+                    + "): номер документа предложен без учёта прошлых номеров, банк может его отвергнуть");
+            payments = List.of();
+        }
+        ctx.setPayments(payments);
+        ClientDto client = ctx.client();
+        Long creator = payments.stream().map(DocumentDto::customerCreatorId).filter(Objects::nonNull).findFirst().orElse(null);
+        PaymentDraft draft = draftBuilder.forNewPayment(ctx.counterparty(), ctx.request().amount(), ctx.request().purpose(),
+                ctx.payerAccount(), client == null ? null : client.unp(), ctx.today(),
+                docNumbers.next(ctx.clientId(), payments), creator);
+        ctx.setDraft(draft);
+        draftValidator.validate(draft, ctx.counterparty(), ctx.trace());
+        applyPayerChecks(ctx, draft);
+
+        Trace t = ctx.trace();
+        t.fact("Сумма " + nvl(draft.value(AMOUNT)) + " BYN и назначение «" + nvl(draft.value(PAYMENT_PURPOSE))
+                + "» — из вашего запроса", "агент: слоты amount, purpose");
+        if (client != null && client.unp() != null) {
+            t.fact("УНП плательщика " + client.unp(), "GET /api/v1/clients/" + ctx.clientId() + " → unp");
+        }
+        t.assumption("Дата нового документа — сегодня (" + draft.value(DOC_DATE) + "), номер — следующий после максимального ("
+                + draft.value(DOC_NUMBER) + ")");
+        draft.fields().stream()
+                .filter(f -> f.source() == FieldSource.AGENT && !f.key().equals(DOC_DATE) && !f.key().equals(DOC_NUMBER)
+                        && !f.key().equals(AMOUNT) && !f.key().equals(PAYMENT_PURPOSE))
+                .forEach(f -> t.assumption("«" + f.label() + "» — стандартное значение " + f.value()));
+        draft.fields().stream()
+                .filter(f -> f.source() == FieldSource.MISSING)
+                .forEach(f -> t.gap("Нет значения реквизита «" + f.label() + "»"));
+        return StepResult.ok();
+    }
+
     // ------------------------------------------------------------------ 2
     private StepResult findLastPayment(ExecutionContext ctx) {
         CounterpartyDto cp = ctx.counterparty();
-        List<DocumentDto> payments = loadAllPayments(ctx);
+        List<DocumentDto> payments;
+        try {
+            payments = loadAllPayments(ctx);
+        } catch (BankApiException e) {
+            ctx.suggest("Переведи " + cp.name());
+            return bankUnavailable(ctx, "GET " + documentsPath(ctx), e, "найти прошлый платёж в адрес " + cp.name(),
+                    "Не могу найти прошлый платёж: история документов сейчас недоступна. Могу подготовить новый платёж "
+                            + cp.name() + ", если назовёте сумму и назначение");
+        }
         ctx.setPayments(payments);
 
         List<DocumentDto> toCounterparty = payments.stream().filter(d -> isTo(d, cp)).toList();

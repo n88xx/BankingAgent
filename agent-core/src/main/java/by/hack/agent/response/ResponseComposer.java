@@ -233,6 +233,10 @@ public class ResponseComposer {
         }
         sb.append("Черновик не создан, в банк ничего не отправлено.");
         List<String> suggestions = new ArrayList<>();
+        if (intent == Intent.CREATE_PAYMENT) {
+            sb.append(" Исправьте и напишите значение ещё раз — остальное я запомнил.");
+            return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), List.of());
+        }
         if (intent == Intent.REPEAT_PAYMENT && counterparty != null && !counterparty.isBlank()) {
             sb.append(" Могу повторить последний платёж с прежней суммой и назначением.");
             suggestions.add("Повтори последний платёж " + counterparty.strip());
@@ -374,10 +378,14 @@ public class ResponseComposer {
         DocumentDto last = ctx.lastDocument();
         PaymentDraft draft = ctx.draft();
         // первая фраза — формулировка из ТЗ п. 5.1.6
-        StringBuilder sb = new StringBuilder("Черновик платежа подготовлен. Подтвердите отправку. ")
-                .append("Основа — последний платёж ").append(cp.name()).append(" от ")
-                .append(nvl(last.attribute(DOC_DATE))).append(" на ").append(nvl(last.attribute(AMOUNT)))
-                .append(" BYN. Проверьте реквизиты: сумма ").append(nvl(draft.value(AMOUNT)))
+        StringBuilder sb = new StringBuilder("Черновик платежа подготовлен. Подтвердите отправку. ");
+        if (last != null) {
+            sb.append("Основа — последний платёж ").append(cp.name()).append(" от ")
+                    .append(nvl(last.attribute(DOC_DATE))).append(" на ").append(nvl(last.attribute(AMOUNT))).append(" BYN. ");
+        } else {
+            sb.append("Новый платёж: реквизиты получателя из справочника контрагентов, счёт плательщика из вашего профиля. ");
+        }
+        sb.append("Проверьте реквизиты: сумма ").append(nvl(draft.value(AMOUNT)))
                 .append(" BYN, получатель ").append(nvl(draft.value(CONTRAGENT)))
                 .append(", назначение «").append(nvl(draft.value(PAYMENT_PURPOSE)))
                 .append("». Черновик действует ").append(timeoutSeconds).append(" с.");
@@ -418,6 +426,10 @@ public class ResponseComposer {
             return "Не удалось выполнить шаг «" + step + "»." + what
                     + " Документ id=" + ctx.createdDocumentId() + " создан в банке, но не подписан и не отправлен. "
                     + "Можно повторить попытку позже или проверить документ в списке.";
+        }
+        if (what.contains("ничего не отправлено")) {
+            // шаг сам сказал, что не сделано и что можно сделать (альтернатива, DAY2 J1.10)
+            return "Не удалось выполнить шаг «" + step + "»." + what;
         }
         return "Не удалось выполнить шаг «" + step + "»." + what
                 + " В банк ничего не отправлено. Попробуйте повторить запрос чуть позже.";
