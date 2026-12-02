@@ -96,7 +96,7 @@ class AgentClarificationApiTest {
 
         List<AuditEvent> asked = events(s, AuditType.CLARIFICATION_ASKED);
         assertThat(asked).hasSize(2);
-        assertThat(asked.get(0).details()).containsEntry("reason", "not_found").containsEntry("missing", List.of("counterparty"));
+        assertThat(asked.get(0).details()).containsEntry("reason", "slot_missing").containsEntry("missing", List.of("counterparty"));
         assertThat(asked.get(1).details()).containsEntry("reason", "payer_account")
                 .containsEntry("missing", List.of("payerAccount"));
         assertThat(String.valueOf(asked.get(1).details().get("explanation"))).contains("несколько счетов в BYN");

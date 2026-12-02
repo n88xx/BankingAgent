@@ -522,7 +522,8 @@ class RepeatPaymentPlanTest {
 
     @Test
     void plannerHasNoPlanForOtherIntentsYet() {
-        assertThat(planner.planFor(Intent.BALANCE)).isEmpty();
+        assertThat(planner.planFor(Intent.EXPLAIN)).isEmpty();
+        assertThat(planner.planFor(Intent.UNKNOWN)).isEmpty();
     }
 
     /** Делегат, записывающий вызовы: проверяем, что до подтверждения нет create/patch/sign. */

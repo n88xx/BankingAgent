@@ -151,8 +151,8 @@ public class AgentService {
 
     /**
      * Ответ на уточнение (DAY2 J1.8). «почему?» и «да» ожидание не трогают (empty → обычная обработка);
-     * «нет» сбрасывает ожидание; другой явный интент — новый запрос, ожидание сброшено. Сообщение без интента или
-     * с тем же интентом сливается с ожидающим запросом: новые слоты заменяют старые, остальные сохраняются.
+     * «нет» сбрасывает ожидание; явная команда — новый запрос, ожидание сброшено. Сообщение без интента (или
+     * CREATE_PAYMENT в ответ на уточнение нового платежа) сливается с ожидающим запросом: новые слоты заменяют старые.
      */
     private Optional<Reply> continueClarification(Session session, PendingClarification pending,
                                                   ParsedRequest request, String text) {
@@ -167,7 +167,10 @@ public class AgentService {
             }
             return Optional.of(ok(composer.clarificationCancelled()));
         }
-        if (intent != Intent.UNKNOWN && intent != pending.request().intent()) {
+        // явная команда — новый полный запрос («Найди платежи … за всё время» не должна унаследовать прежний период).
+        // Исключение — новый платёж: его слоты дополняют друг друга, а ответ на уточнение («5000 астре, оплата по
+        // договору») модель может разобрать как CREATE_PAYMENT
+        if (intent != Intent.UNKNOWN && !(intent == Intent.CREATE_PAYMENT && pending.request().intent() == intent)) {
             return Optional.empty();
         }
         if (!pending.payerOptions().isEmpty()) {
@@ -315,11 +318,19 @@ public class AgentService {
             if (ctx.trace().clarificationReason() == null) {
                 ctx.trace().clarification(ctx.message());
             }
-            List<String> slots = payer ? List.of("payerAccount")
-                    : ctx.counterparty() == null && request.intent() != Intent.STATUS_CHECK ? List.of("counterparty") : List.of();
+            boolean noCounterparty = request.counterparty() == null || request.counterparty().isBlank();
+            String reasonCode = payer ? "payer_account"
+                    : ctx.draft() != null ? "slot_invalid"
+                    : noCounterparty && request.intent() == Intent.REPEAT_PAYMENT ? "slot_missing"
+                    : !noCounterparty && ctx.counterparty() == null ? "not_found"
+                    : "empty_result";
+            List<String> slots = switch (reasonCode) {
+                case "payer_account" -> List.of("payerAccount");
+                case "slot_missing", "not_found" -> List.of("counterparty");
+                default -> List.of();
+            };
             Map<String, Object> details = new LinkedHashMap<>();
-            details.put("reason", payer ? "payer_account" : ctx.draft() != null ? "slot_invalid"
-                    : ctx.counterparty() == null ? "not_found" : "empty_result");
+            details.put("reason", reasonCode);
             details.put("intent", request.intent().name());
             details.put("missing", slots);
             details.put("explanation", ctx.trace().clarificationReason());

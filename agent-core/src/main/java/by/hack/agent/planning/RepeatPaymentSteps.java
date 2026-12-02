@@ -283,10 +283,15 @@ class RepeatPaymentSteps {
     }
 
     private List<DocumentDto> loadAllPayments(ExecutionContext ctx) {
+        return loadPayments(bank, ctx, null, null);
+    }
+
+    /** Все платёжные документы клиента за период (null — без границы), постранично до MAX_PAGES страниц. */
+    static List<DocumentDto> loadPayments(BankClient bank, ExecutionContext ctx, LocalDate from, LocalDate to) {
         List<DocumentDto> all = new ArrayList<>();
         for (int page = 0; page < MAX_PAGES; page++) {
             List<DocumentDto> batch = bank.getDocuments(ctx.clientId(),
-                    new DocumentFilter("PAYDOCBY", null, null, null, null, PAGE_SIZE, page * PAGE_SIZE));
+                    new DocumentFilter("PAYDOCBY", null, from, to, null, PAGE_SIZE, page * PAGE_SIZE));
             all.addAll(batch);
             if (batch.size() < PAGE_SIZE) {
                 return all;
@@ -298,7 +303,7 @@ class RepeatPaymentSteps {
     }
 
     /** Белый список: только «Принят банком» и «Исполнен». Без статуса или с неизвестным статусом — не база. */
-    private static boolean isAcceptedPayment(DocumentDto d) {
+    static boolean isAcceptedPayment(DocumentDto d) {
         if (d.status() == null) {
             return false;
         }
@@ -311,7 +316,7 @@ class RepeatPaymentSteps {
      * в данных банка УНП в документах и в справочнике расходятся (PLAN.md раздел 6) — расхождение покажет
      * DraftValidator предупреждением у поля.
      */
-    private static boolean isTo(DocumentDto d, CounterpartyDto cp) {
+    static boolean isTo(DocumentDto d, CounterpartyDto cp) {
         String unp = d.attribute(CONTRAGENT_UNP);
         if (unp != null && cp.unp() != null && unp.trim().equals(cp.unp().trim())) {
             return true;
@@ -517,15 +522,15 @@ class RepeatPaymentSteps {
 
     // ------------------------------------------------------------------ вспомогательное
 
-    private static String counterpartiesPath(ExecutionContext ctx) {
+    static String counterpartiesPath(ExecutionContext ctx) {
         return "/api/v1/clients/" + ctx.clientId() + "/counterparties";
     }
 
-    private static String documentsPath(ExecutionContext ctx) {
+    static String documentsPath(ExecutionContext ctx) {
         return "/api/v1/clients/" + ctx.clientId() + "/documents";
     }
 
-    private static LocalDate docDate(DocumentDto d) {
+    static LocalDate docDate(DocumentDto d) {
         String raw = d.attribute(DOC_DATE);
         if (raw == null) {
             return null;
@@ -537,7 +542,7 @@ class RepeatPaymentSteps {
         }
     }
 
-    private static BigDecimal decimal(String s) {
+    static BigDecimal decimal(String s) {
         if (s == null) {
             return null;
         }
@@ -548,11 +553,11 @@ class RepeatPaymentSteps {
         }
     }
 
-    private static String statusName(DocumentDto d) {
+    static String statusName(DocumentDto d) {
         return d.status() == null ? "?" : d.status().name();
     }
 
-    private static String nvl(String s) {
+    static String nvl(String s) {
         return Objects.requireNonNullElse(s, "—");
     }
 }

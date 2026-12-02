@@ -127,12 +127,12 @@ class AgentSlotValidationApiTest {
 
         JsonNode r = chat(s, "остаток на 2026-13-01");
         assertThat(r.get("kind").asText()).isEqualTo("CLARIFICATION");
-        // у запроса остатка черновика не бывает: про черновик не пишем, про неподдерживаемость — честно
-        assertThat(r.get("reply").asText()).contains("Дата «2026-13-01» не распознана").contains("пока не умею")
-                .contains("в банк ничего не отправлено").doesNotContainIgnoringCase("черновик не создан");
+        // у запроса остатка черновика не бывает: про черновик не пишем; остаток агент выполняет с задачи 6
+        assertThat(r.get("reply").asText()).contains("Дата «2026-13-01» не распознана").contains("Исправьте")
+                .contains("В банк я не обращался").doesNotContainIgnoringCase("черновик не создан");
         assertThat(events(s, AuditType.CLARIFICATION_ASKED).get(0).details())
                 .containsEntry("reason", "slot_invalid").containsEntry("slots", List.of("dateFrom"))
-                .containsEntry("supported", false);
+                .containsEntry("supported", true);
         assertThat(events(s, AuditType.API_CALL)).isEmpty();
     }
 

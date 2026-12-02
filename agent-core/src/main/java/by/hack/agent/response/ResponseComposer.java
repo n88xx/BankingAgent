@@ -50,7 +50,9 @@ public class ResponseComposer {
     public AgentResponse compose(ExecutionContext ctx, long confirmationTimeoutSeconds) {
         return switch (ctx.outcome()) {
             case WAITING_CONFIRMATION -> build(ctx, Kind.DRAFT, draftReply(ctx, confirmationTimeoutSeconds));
-            case COMPLETED -> build(ctx, Kind.RESULT, completedReply(ctx));
+            case COMPLETED -> ctx.signedDocument() == null && ctx.answer() != null
+                    ? build(ctx, Kind.ANSWER, ctx.answer())
+                    : build(ctx, Kind.RESULT, completedReply(ctx));
             case CANCELLED -> build(ctx, Kind.RESULT, cancelledReply(ctx));
             case EMPTY -> build(ctx, Kind.CLARIFICATION, ctx.message());
             case FAILED -> build(ctx, Kind.ERROR, failedReply(ctx));
@@ -230,6 +232,10 @@ public class ResponseComposer {
             // подсказку «повтори последний платёж …» не даём: такой запрос заменит висящий черновик новым
             sb.append("Новый черновик не создан. ").append(pendingNote(pending));
             return buildWithoutSuggestions(pending, Kind.CLARIFICATION, sb.toString());
+        }
+        if (!producesDraft(intent)) {
+            sb.append("В банк я не обращался. Исправьте и напишите значение ещё раз — остальное я запомнил.");
+            return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), List.of());
         }
         sb.append("Черновик не создан, в банк ничего не отправлено.");
         List<String> suggestions = new ArrayList<>();
