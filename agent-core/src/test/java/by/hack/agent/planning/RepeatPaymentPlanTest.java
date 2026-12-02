@@ -403,18 +403,87 @@ class RepeatPaymentPlanTest {
 
     // ------------------------------------------------------------------ ревью 2: счёт плательщика (DAY2 J1.7)
 
-    @Test
-    void payerAccountNotInProfileIsWarningAndBalanceNotRequested() {
-        TestBankData.writeClient(dataDir, "190000001", "BY02BPSB30121962750139330010");
+    // R1: счёт плательщика из документа (PAYER) не в профиле клиента
+    private static final String PROFILE_1 = "BY02BPSB30121962750139330010";
+    private static final String PROFILE_2 = "BY03BPSB30121692710539330020";
+
+    private void profileWithBalances(String... balances) {
+        TestBankData.writeBalances(dataDir, balances);
         withDocuments(TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT));
+    }
+
+    @Test
+    void payerNotInProfileWithSingleBynAccountIsSubstitutedAndBalanceChecked() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
         ExecutionContext ctx = start("повтори последний платёж астре");
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
+        assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(PROFILE_1);
+        assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).source()).isEqualTo(FieldSource.API);
+        assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).contains("Предупреждение")
+                .contains(TestBankData.PAYER).contains("нет в профиле клиента");
         assertThat(ctx.draft().blockingErrors()).isEmpty();
-        assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).startsWith("Предупреждение").contains("профиле клиента");
-        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("остаток не проверен: счёт не из профиля клиента"));
-        assertThat(bank.calls).contains("client").doesNotContain("balance");
-        assertThat(ctx.balance()).isNull();
+        assertThat(ctx.trace().assumptions()).anyMatch(a -> a.contains("В прошлом документе был счёт " + TestBankData.PAYER)
+                && a.contains("платёж подготовлен со счёта " + PROFILE_1));
+        // остаток проверен по подставленному счёту, банк вызван один раз (кеш)
+        assertThat(ctx.balance().balance()).isEqualTo("8000.00");
+        assertThat(bank.calls.stream().filter("balance"::equals).count()).isEqualTo(1);
+        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains("Остаток на счёте " + PROFILE_1));
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void payerNotInProfileWithSeveralBynAccountsAsksWhichAccount() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1, PROFILE_2);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"),
+                TestBankData.balance(PROFILE_2, "933", "BYN", "100.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.draft()).isNull();
+        assertThat(ctx.message()).startsWith("С какого счёта платить?").contains(PROFILE_1).contains(PROFILE_2);
+        assertThat(ctx.payerOptions()).containsExactly(PROFILE_1, PROFILE_2);
+        assertThat(ctx.suggestions()).contains("Со счёта " + PROFILE_1, "Со счёта " + PROFILE_2);
+        assertThat(ctx.trace().clarificationReason()).contains("несколько счетов в BYN");
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void foreignCurrencyAccountIsNotCandidate() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1, PROFILE_2);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "840", "USD", "8000.00"),
+                TestBankData.balance(PROFILE_2, "933", "BYN", "9000.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
+        assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(PROFILE_2);
+        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains(PROFILE_1 + " не в BYN"));
+    }
+
+    @Test
+    void payerNotInProfileAndNoBynAccountBlocksDraft() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "840", "USD", "8000.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре");
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.draft().blockingErrors()).anyMatch(e -> e.contains("нет счёта в BYN"));
+        assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).contains("нет счёта в BYN");
+        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("Счёт плательщика не выбран"));
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void payerAccountInProfileIsKeptWithoutExtraBalanceCalls() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1, TestBankData.PAYER);
+        ExecutionContext ctx = start("повтори последний платёж астре");
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
+        assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(TestBankData.PAYER);
+        assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).isNull();
+        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains("есть в профиле клиента"));
+        assertThat(bank.calls.stream().filter("balance"::equals).count()).isEqualTo(1);
     }
 
     @Test
@@ -431,11 +500,10 @@ class RepeatPaymentPlanTest {
 
     @Test
     void payerWarningsAreCombinedNotOverwritten() {
-        // невалидный IBAN плательщика (предупреждение DraftValidator) и нет в профиле (предупреждение шага 4)
-        String invalidPayer = "BY02BPSB30121962750139330010";
-        withDocuments(TestBankData.withAttribute(
-                TestBankData.doc(1, "1", "10.11.2026", "5000.00", ASTRA, "191111111", TestBankData.ASTRA_ACCOUNT),
-                CUSTOMER_ACCOUNT, invalidPayer));
+        // подставленный счёт из профиля с невалидным IBAN (как в данных банка): предупреждение DraftValidator
+        // о контрольных разрядах и предупреждение о подстановке — оба у поля
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
         ExecutionContext ctx = start("повтори последний платёж астре");
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);

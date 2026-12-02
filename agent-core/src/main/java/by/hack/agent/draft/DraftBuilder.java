@@ -63,11 +63,19 @@ public class DraftBuilder {
     }
 
     public PaymentDraft fromDocument(DocumentDto source, LocalDate today, String docNumber) {
+        return fromDocument(source, today, docNumber, null);
+    }
+
+    /**
+     * payerAccount — счёт плательщика из профиля клиента (R1), если он отличается от счёта в документе; null —
+     * взять из документа. Значение из API (GET /clients/{id}), поэтому source=API.
+     */
+    public PaymentDraft fromDocument(DocumentDto source, LocalDate today, String docNumber, String payerAccount) {
         List<DraftField> fields = new ArrayList<>();
         fields.add(new DraftField(DOC_NUMBER, "Номер документа", docNumber, FieldSource.AGENT, null));
         fields.add(new DraftField(DOC_DATE, "Дата документа", today.format(DOC_DATE_FORMAT), FieldSource.AGENT, null));
         COPIED.forEach((key, label) -> {
-            String value = source.attribute(key);
+            String value = CUSTOMER_ACCOUNT.equals(key) && payerAccount != null ? payerAccount : source.attribute(key);
             if (AMOUNT.equals(key)) {
                 value = normalizeAmount(value);
             }

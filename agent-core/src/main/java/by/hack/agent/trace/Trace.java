@@ -22,6 +22,28 @@ public class Trace {
     private final List<String> assumptions = new ArrayList<>();
     private final List<String> gaps = new ArrayList<>();
     private final List<TraceStep> steps = new ArrayList<>();
+    /** Почему агент задал уточняющий вопрос: чего не хватало и почему без этого нельзя (для «почему спросил?»). */
+    private String clarificationReason;
+    /** Почему операция не выполнена: какой вызов, код, что не сделано (для «почему не получилось?»). */
+    private String failureReason;
+
+    public Trace clarification(String reason) {
+        this.clarificationReason = reason;
+        return this;
+    }
+
+    public String clarificationReason() {
+        return clarificationReason;
+    }
+
+    public Trace failure(String reason) {
+        this.failureReason = reason;
+        return this;
+    }
+
+    public String failureReason() {
+        return failureReason;
+    }
 
     public Trace fact(String text, String source) {
         facts.add(new Fact(text, source));

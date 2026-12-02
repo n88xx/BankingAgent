@@ -1,6 +1,7 @@
 package by.hack.agent.execution;
 
 import by.hack.agent.bank.dto.BalanceDto;
+import by.hack.agent.bank.dto.ClientDto;
 import by.hack.agent.bank.dto.CounterpartyDto;
 import by.hack.agent.bank.dto.DocumentDto;
 import by.hack.agent.draft.PaymentDraft;
@@ -10,7 +11,9 @@ import by.hack.agent.trace.Trace;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Состояние выполнения плана: входные данные, результаты шагов, трасса и plan[] для UI.
@@ -41,6 +44,25 @@ public class ExecutionContext {
     private DocumentDto signedDocument;
     /** Название изменяющего шага, результат которого неизвестен (таймаут / 5xx): банк мог его выполнить. */
     private String writeOutcomeUnknown;
+
+    /** Профиль клиента (GET /clients/{id}), если уже получен в этом плане. */
+    private ClientDto client;
+    /** Остатки, уже полученные в этом плане (по нормализованному IBAN): второй раз банк не вызываем. */
+    private final Map<String, BalanceDto> balances = new LinkedHashMap<>();
+    /** Счёт плательщика, выбранный агентом для черновика (R1), или null. */
+    private String payerAccount;
+    /** Счёт, который пользователь выбрал в ответ на уточнение «с какого счёта платить?». */
+    private String preferredPayerAccount;
+    /** Предупреждение к полю счёта плательщика (подставлен счёт из профиля). */
+    private String payerWarning;
+    /** Блокирующая проблема счёта плательщика (в профиле нет BYN-счёта). */
+    private String payerBlocking;
+    /** Варианты ответа на уточнение «с какого счёта платить?». */
+    private List<String> payerOptions = List.of();
+    /** Текст ответа для операций без черновика (поиск, остаток, статус, прогноз). */
+    private String answer;
+    /** Найденные документы (поиск платежа / статус). */
+    private List<DocumentDto> found = List.of();
 
     public ExecutionContext(long clientId, ParsedRequest request, LocalDate today) {
         this.clientId = clientId;
@@ -186,5 +208,82 @@ public class ExecutionContext {
 
     public void setWriteOutcomeUnknown(String stepTitle) {
         this.writeOutcomeUnknown = stepTitle;
+    }
+
+    public ClientDto client() {
+        return client;
+    }
+
+    public void setClient(ClientDto client) {
+        this.client = client;
+    }
+
+    /** Остаток, уже полученный в этом плане, или null. key — IBAN (нормализуется). */
+    public BalanceDto cachedBalance(String account) {
+        return account == null ? null : balances.get(normalizeAccount(account));
+    }
+
+    public void cacheBalance(String account, BalanceDto balance) {
+        balances.put(normalizeAccount(account), balance);
+    }
+
+    private static String normalizeAccount(String account) {
+        return account.replaceAll("\\s+", "").toUpperCase(java.util.Locale.ROOT);
+    }
+
+    public String payerAccount() {
+        return payerAccount;
+    }
+
+    public void setPayerAccount(String payerAccount) {
+        this.payerAccount = payerAccount;
+    }
+
+    public String preferredPayerAccount() {
+        return preferredPayerAccount;
+    }
+
+    public void setPreferredPayerAccount(String preferredPayerAccount) {
+        this.preferredPayerAccount = preferredPayerAccount;
+    }
+
+    public String payerWarning() {
+        return payerWarning;
+    }
+
+    public void setPayerWarning(String payerWarning) {
+        this.payerWarning = payerWarning;
+    }
+
+    public String payerBlocking() {
+        return payerBlocking;
+    }
+
+    public void setPayerBlocking(String payerBlocking) {
+        this.payerBlocking = payerBlocking;
+    }
+
+    public List<String> payerOptions() {
+        return payerOptions;
+    }
+
+    public void setPayerOptions(List<String> payerOptions) {
+        this.payerOptions = List.copyOf(payerOptions);
+    }
+
+    public String answer() {
+        return answer;
+    }
+
+    public void setAnswer(String answer) {
+        this.answer = answer;
+    }
+
+    public List<DocumentDto> found() {
+        return found;
+    }
+
+    public void setFound(List<DocumentDto> found) {
+        this.found = List.copyOf(found);
     }
 }

@@ -142,7 +142,7 @@ public class ConfirmationService {
     }
 
     /** Фоновая проверка: черновик истекает и попадает в журнал, даже если пользователь больше ничего не пишет. */
-    @Scheduled(fixedDelay = 5000)
+    @Scheduled(fixedDelayString = "${confirmation.expiry-check-ms:5000}")
     public void expireOverdue() {
         for (Session session : sessions.all()) {
             synchronized (session.lock()) {

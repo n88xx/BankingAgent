@@ -112,6 +112,19 @@ public final class TestBankData {
                 """.formatted(unp, list));
     }
 
+    /** Остаток счёта для balances.json: {accountNumber, clientId, currency, balance}. */
+    public static String balance(String account, String currencyCode, String alpha, String amount) {
+        return """
+                { "accountNumber": "%s", "clientId": 2000000020,
+                  "currency": { "code": "%s", "alphaCode": "%s" }, "balance": "%s" }
+                """.formatted(account, currencyCode, alpha, amount);
+    }
+
+    /** Заменить остатки своими (строки из balance(...)). */
+    public static void writeBalances(Path dir, String... balances) {
+        file(dir, "balances.json", "[" + String.join(",", balances) + "]");
+    }
+
     /** Заменить документы клиента своими (строки из doc(...)). */
     public static void writeDocuments(Path dir, String... docs) {
         file(dir, "documents/2000000020.json", "[" + String.join(",", docs) + "]");

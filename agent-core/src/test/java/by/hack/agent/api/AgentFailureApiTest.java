@@ -51,6 +51,8 @@ class AgentFailureApiTest {
         r.add("data.dir", DATA::toString);
         r.add("audit.file", () -> DATA.resolve("logs/audit.jsonl").toString());
         r.add("confirmation.timeout-seconds", () -> "120");
+        // фоновая проверка истечения вызывает шпион ConfirmationService в другом потоке и ломает doThrow/doAnswer
+        r.add("confirmation.expiry-check-ms", () -> "3600000");
     }
 
     @Autowired
