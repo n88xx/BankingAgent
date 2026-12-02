@@ -55,6 +55,10 @@ class AgentCreatePaymentApiTest {
     }
 
     private JsonNode chat(String s, String text) throws Exception {
+        return AccountAnswer.auto(send(s, text), t -> send(s, t));
+    }
+
+    private JsonNode send(String s, String text) throws Exception {
         return post("/api/chat", new AgentController.ChatRequest(s, text), 200);
     }
 
@@ -192,6 +196,29 @@ class AgentCreatePaymentApiTest {
                 .doesNotContain("переведено").doesNotContain("деньги отправлены");
         assertThat(writes(s)).containsExactly("POST", "PATCH", "POST");
         assertThat(events(s, AuditType.CONFIRMATION_GRANTED).get(0).draftHash()).isEqualTo(d.get("hash").asText());
+    }
+
+    /**
+     * Решение 02.12: счёт спрашивается всегда, даже единственный. «да» в ответ выбирает этот счёт и строит черновик,
+     * но ничего не подписывает: подтверждать черновик нужно отдельно.
+     */
+    @Test
+    void singleAccountIsAskedAndYesOnlySelectsIt() throws Exception {
+        String s = UUID.randomUUID().toString();
+        JsonNode q = send(s, "переведи 1200 астре, оплата по счёту 15");
+        assertThat(q.get("kind").asText()).isEqualTo("CLARIFICATION");
+        assertThat(q.get("reply").asText()).startsWith("С какого счёта платить? У вас один счёт в BYN: " + TestBankData.PAYER)
+                .contains("остаток 24950.00 BYN").contains("напишите «да» или номер счёта");
+        assertThat(q.get("draft").isNull()).isTrue();
+        assertThat(events(s, AuditType.CLARIFICATION_ASKED).get(0).details()).containsEntry("reason", "payer_account");
+
+        JsonNode d = send(s, "да");
+        assertThat(d.get("kind").asText()).isEqualTo("DRAFT");
+        assertThat(d.get("draft").get("state").asText()).isEqualTo("AWAITING_CONFIRM");
+        assertThat(field(d, "COMMON_COLUMNS_CUSTOMER_ACCOUNT").get("value").asText()).isEqualTo(TestBankData.PAYER);
+        assertThat(d.get("facts").toString()).contains("выбран вами");
+        assertThat(events(s, AuditType.CONFIRMATION_GRANTED)).isEmpty();
+        assertThat(writes(s)).isEmpty();
     }
 
     /** Отмена нового платежа: ни одного изменяющего вызова. */

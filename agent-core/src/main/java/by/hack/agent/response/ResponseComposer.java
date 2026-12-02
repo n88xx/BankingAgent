@@ -372,6 +372,17 @@ public class ResponseComposer {
     }
 
     /** Добавить в начало ответа сообщение о том, что прежний черновик истёк (R3.5). */
+    /**
+     * Новый запрос отменил висящий черновик: говорим об этом в конце ответа (начало черновика задаёт ТЗ 5.1.6), иначе после уточнения
+     * («с какого счёта платить?») пользователь считал бы, что прежний черновик всё ещё ждёт подтверждения.
+     */
+    public AgentResponse withSupersededNotice(AgentResponse r, PaymentDraft previous) {
+        String note = "Прежний черновик платежа (получатель " + nvl(previous.value(CONTRAGENT)) + ", сумма "
+                + nvl(previous.value(AMOUNT)) + " BYN) отменён: вы начали новый запрос, в банк он не отправлен.";
+        return new AgentResponse(r.reply() + " " + note, r.kind(), r.plan(), r.draft(), r.facts(),
+                r.assumptions(), r.gaps(), r.suggestions());
+    }
+
     public AgentResponse withExpiryNotice(AgentResponse r) {
         return new AgentResponse(EXPIRED_NOTE + " " + r.reply(), r.kind(), r.plan(), r.draft(), r.facts(),
                 r.assumptions(), r.gaps(), r.suggestions());

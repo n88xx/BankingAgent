@@ -73,6 +73,10 @@ class AgentFailureApiTest {
     }
 
     private JsonNode chat(String session, String text) throws Exception {
+        return AccountAnswer.auto(send(session, text), t -> send(session, t));
+    }
+
+    private JsonNode send(String session, String text) throws Exception {
         return call("/api/chat", mapper.writeValueAsString(new AgentController.ChatRequest(session, text)));
     }
 
@@ -142,11 +146,14 @@ class AgentFailureApiTest {
         String firstId = chat(s, "повтори последний платёж астре").get("draft").get("id").asText();
         doThrow(new IllegalStateException("сбой")).when(confirmation).requestConfirmation(any());
 
-        JsonNode r = chat(s, "повтори последний платёж белтехсервису");
+        // новый запрос сразу отменяет прежний черновик, и ответ (вопрос о счёте) прямо об этом говорит
+        JsonNode q = send(s, "повтори последний платёж белтехсервису");
+        assertThat(q.get("reply").asText()).contains("С какого счёта платить?")
+                .contains("Прежний черновик платежа (получатель ООО \"АСТРА\", сумма 5000.00 BYN) отменён");
+        JsonNode r = send(s, "первый");
         assertThat(r.get("kind").asText()).isEqualTo("ERROR");
         assertThat(r.get("draft").isNull()).isTrue();
-        assertThat(r.get("reply").asText()).contains("Прежний черновик отменён").contains("ничего не отправлено")
-                .doesNotContain("по-прежнему");
+        assertThat(r.get("reply").asText()).contains("ничего не отправлено").doesNotContain("по-прежнему");
         List<AuditEvent> rejected = audit.forSession(s).stream()
                 .filter(e -> e.type() == AuditType.CONFIRMATION_REJECTED).toList();
         assertThat(rejected).hasSize(2);

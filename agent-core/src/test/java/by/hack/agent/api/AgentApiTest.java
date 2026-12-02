@@ -106,6 +106,10 @@ class AgentApiTest {
     }
 
     private JsonNode chat(String session, String text) throws Exception {
+        return AccountAnswer.auto(send(session, text), t -> send(session, t));
+    }
+
+    private JsonNode send(String session, String text) throws Exception {
         return call("/api/chat", mapper.writeValueAsString(new AgentController.ChatRequest(session, text)), 200);
     }
 
@@ -586,10 +590,13 @@ class AgentApiTest {
         clock.advance(Duration.ofSeconds(121));
         confirmationService.expireOverdue();
 
-        JsonNode r = chat(s, "повтори последний платёж белтехсервису");
+        // об истечении говорит первый же ответ — здесь это вопрос «с какого счёта платить?»
+        JsonNode q = send(s, "повтори последний платёж белтехсервису");
+        assertThat(q.get("reply").asText()).startsWith(by.hack.agent.response.ResponseComposer.EXPIRED_NOTE)
+                .contains("С какого счёта платить?");
+        JsonNode r = send(s, "первый");
         assertThat(r.get("kind").asText()).isEqualTo("DRAFT");
-        assertThat(r.get("reply").asText()).startsWith(by.hack.agent.response.ResponseComposer.EXPIRED_NOTE)
-                .contains("Черновик платежа подготовлен");
+        assertThat(r.get("reply").asText()).startsWith("Черновик платежа подготовлен").doesNotContain("истекло");
         assertThat(chat(s, "почему?").get("reply").asText()).doesNotContain("прежнего черновика истекло");
     }
 

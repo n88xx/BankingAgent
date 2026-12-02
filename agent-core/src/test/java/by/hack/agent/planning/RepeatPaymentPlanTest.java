@@ -64,8 +64,15 @@ class RepeatPaymentPlanTest {
                 new DocNumberAllocator());
     }
 
+    /** Запуск плана, когда пользователь уже выбрал счёт списания PAYER (ответ на «с какого счёта платить?»). */
     private ExecutionContext start(String text) {
+        return start(text, TestBankData.PAYER);
+    }
+
+    /** payerAccount — выбранный пользователем счёт или null (ещё не выбирал: план спросит). */
+    private ExecutionContext start(String text, String payerAccount) {
         ExecutionContext ctx = new ExecutionContext(CLIENT, parser.parse(text), TODAY);
+        ctx.setPreferredPayerAccount(payerAccount);
         Plan plan = planner.planFor(ctx.request().intent()).orElseThrow();
         executor.run(plan, ctx);
         return ctx;
@@ -403,7 +410,7 @@ class RepeatPaymentPlanTest {
 
     // ------------------------------------------------------------------ ревью 2: счёт плательщика (DAY2 J1.7)
 
-    // R1: счёт плательщика из документа (PAYER) не в профиле клиента
+    // R1 (решение 02.12): счёт списания всегда выбирает пользователь; PAYER из документа может не быть в профиле
     private static final String PROFILE_1 = "BY02BPSB30121962750139330010";
     private static final String PROFILE_2 = "BY03BPSB30121692710539330020";
 
@@ -413,10 +420,27 @@ class RepeatPaymentPlanTest {
     }
 
     @Test
-    void payerNotInProfileWithSingleBynAccountIsSubstitutedAndBalanceChecked() {
+    void singleBynAccountIsAskedNotSubstituted() {
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
         profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.draft()).isNull();
+        assertThat(ctx.message()).startsWith("С какого счёта платить?")
+                .contains("У вас один счёт в BYN: " + PROFILE_1 + " (остаток 8000.00 BYN)")
+                .contains("Счёта " + TestBankData.PAYER + " из прошлого платежа в вашем профиле нет");
+        assertThat(ctx.payerOptions()).containsExactly(PROFILE_1);
+        assertThat(ctx.trace().clarificationReason()).contains("счёт списания выбирает владелец денег")
+                .contains("ни когда счёт один");
+        assertThat(bank.writes).isEmpty();
+    }
+
+    @Test
+    void chosenAccountNotFromDocumentIsWarnedAndBalanceChecked() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре", PROFILE_1);
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
         assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(PROFILE_1);
@@ -424,48 +448,67 @@ class RepeatPaymentPlanTest {
         assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).contains("Предупреждение")
                 .contains(TestBankData.PAYER).contains("нет в профиле клиента");
         assertThat(ctx.draft().blockingErrors()).isEmpty();
-        assertThat(ctx.trace().assumptions()).anyMatch(a -> a.contains("В прошлом документе был счёт " + TestBankData.PAYER)
-                && a.contains("платёж подготовлен со счёта " + PROFILE_1));
-        // остаток проверен по подставленному счёту, банк вызван один раз (кеш)
+        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains(PROFILE_1 + " выбран вами"));
+        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("В прошлом документе был счёт " + TestBankData.PAYER));
         assertThat(ctx.balance().balance()).isEqualTo("8000.00");
-        assertThat(bank.calls.stream().filter("balance"::equals).count()).isEqualTo(1);
         assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains("Остаток на счёте " + PROFILE_1));
         assertThat(bank.writes).isEmpty();
     }
 
     @Test
-    void payerNotInProfileWithSeveralBynAccountsAsksWhichAccount() {
+    void severalBynAccountsAreListedWithBalances() {
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1, PROFILE_2);
         profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"),
                 TestBankData.balance(PROFILE_2, "933", "BYN", "100.00"));
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
         assertThat(ctx.draft()).isNull();
-        assertThat(ctx.message()).startsWith("С какого счёта платить?").contains(PROFILE_1).contains(PROFILE_2);
+        assertThat(ctx.message()).startsWith("С какого счёта платить? Ваши счета в BYN:")
+                .contains(PROFILE_1 + " (остаток 8000.00 BYN)").contains(PROFILE_2 + " (остаток 100.00 BYN)");
         assertThat(ctx.payerOptions()).containsExactly(PROFILE_1, PROFILE_2);
         assertThat(ctx.suggestions()).contains("Со счёта " + PROFILE_1, "Со счёта " + PROFILE_2);
-        assertThat(ctx.trace().clarificationReason()).contains("несколько счетов в BYN");
         assertThat(bank.writes).isEmpty();
     }
 
     @Test
-    void foreignCurrencyAccountIsNotCandidate() {
+    void documentAccountInProfileIsStillAskedAndListedFirst() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1, TestBankData.PAYER);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"),
+                TestBankData.balance(TestBankData.PAYER, "933", "BYN", "24950.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
+
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.payerOptions()).containsExactly(TestBankData.PAYER, PROFILE_1);
+        assertThat(ctx.message()).contains("В прошлом платеже был счёт " + TestBankData.PAYER);
+        assertThat(ctx.draft()).isNull();
+    }
+
+    @Test
+    void foreignCurrencyAccountIsNotOffered() {
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1, PROFILE_2);
         profileWithBalances(TestBankData.balance(PROFILE_1, "840", "USD", "8000.00"),
                 TestBankData.balance(PROFILE_2, "933", "BYN", "9000.00"));
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
 
-        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
-        assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(PROFILE_2);
+        assertThat(ctx.payerOptions()).containsExactly(PROFILE_2);
         assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains(PROFILE_1 + " не в BYN"));
+    }
+
+    @Test
+    void chosenAccountMissingFromProfileIsAskedAgain() {
+        TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
+        profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
+        ExecutionContext ctx = start("повтори последний платёж астре", PROFILE_2);
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
+        assertThat(ctx.payerOptions()).containsExactly(PROFILE_1);
     }
 
     @Test
     void payerNotInProfileAndNoBynAccountBlocksDraft() {
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
         profileWithBalances(TestBankData.balance(PROFILE_1, "840", "USD", "8000.00"));
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.EMPTY);
         assertThat(ctx.draft().blockingErrors()).anyMatch(e -> e.contains("нет счёта в BYN"));
@@ -475,14 +518,14 @@ class RepeatPaymentPlanTest {
     }
 
     @Test
-    void payerAccountInProfileIsKeptWithoutExtraBalanceCalls() {
+    void chosenDocumentAccountHasNoWarningAndOneBalanceCall() {
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1, TestBankData.PAYER);
         ExecutionContext ctx = start("повтори последний платёж астре");
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
         assertThat(ctx.draft().value(CUSTOMER_ACCOUNT)).isEqualTo(TestBankData.PAYER);
         assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).isNull();
-        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains("есть в профиле клиента"));
+        assertThat(ctx.trace().facts()).anyMatch(f -> f.text().contains("выбран вами, он есть в профиле клиента"));
         assertThat(bank.calls.stream().filter("balance"::equals).count()).isEqualTo(1);
     }
 
@@ -500,24 +543,26 @@ class RepeatPaymentPlanTest {
 
     @Test
     void payerWarningsAreCombinedNotOverwritten() {
-        // подставленный счёт из профиля с невалидным IBAN (как в данных банка): предупреждение DraftValidator
-        // о контрольных разрядах и предупреждение о подстановке — оба у поля
+        // выбранный счёт из профиля с невалидным IBAN (как в данных банка): предупреждение DraftValidator
+        // о контрольных разрядах и предупреждение «счёта из документа нет в профиле» — оба у поля
         TestBankData.writeClient(dataDir, "190000001", PROFILE_1);
         profileWithBalances(TestBankData.balance(PROFILE_1, "933", "BYN", "8000.00"));
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", PROFILE_1);
 
         assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
         assertThat(ctx.draft().field(CUSTOMER_ACCOUNT).error()).contains("Контрольные разряды").contains("профиле клиента");
     }
 
     @Test
-    void clientProfileFailureIsGapAndPlanContinues() {
+    void clientProfileFailureStopsWithoutDraft() {
         bank.clientFailure = new BankApiException(500, "Сбой АБС");
-        ExecutionContext ctx = start("повтори последний платёж астре");
+        ExecutionContext ctx = start("повтори последний платёж астре", null);
 
-        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.WAITING_CONFIRMATION);
-        assertThat(ctx.trace().gaps()).anyMatch(g -> g.contains("Не удалось проверить счёт плательщика"));
-        assertThat(bank.calls).contains("balance");
+        assertThat(ctx.outcome()).isEqualTo(ExecutionOutcome.FAILED);
+        assertThat(ctx.draft()).isNull();
+        assertThat(ctx.message()).contains("не могу уточнить, с какого счёта платить").contains("ничего не отправлено");
+        assertThat(ctx.trace().failureReason()).contains("GET /api/v1/clients/2000000020").contains("500");
+        assertThat(bank.writes).isEmpty();
     }
 
     @Test

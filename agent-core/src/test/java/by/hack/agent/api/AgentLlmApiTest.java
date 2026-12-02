@@ -102,6 +102,10 @@ class AgentLlmApiTest {
     }
 
     private JsonNode chat(String s, String text) throws Exception {
+        return AccountAnswer.auto(send(s, text), t -> send(s, t));
+    }
+
+    private JsonNode send(String s, String text) throws Exception {
         MvcResult r = mvc.perform(post("/api/chat").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(new AgentController.ChatRequest(s, text)))).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(200);

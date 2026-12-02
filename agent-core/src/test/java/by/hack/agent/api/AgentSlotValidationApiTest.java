@@ -59,6 +59,10 @@ class AgentSlotValidationApiTest {
     FallbackParser parser;
 
     private JsonNode chat(String session, String text) throws Exception {
+        return AccountAnswer.auto(send(session, text), t -> send(session, t));
+    }
+
+    private JsonNode send(String session, String text) throws Exception {
         MvcResult r = mvc.perform(post("/api/chat").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(new AgentController.ChatRequest(session, text)))).andReturn();
         assertThat(r.getResponse().getStatus()).isEqualTo(200);

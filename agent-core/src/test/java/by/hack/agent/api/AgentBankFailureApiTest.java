@@ -68,6 +68,10 @@ class AgentBankFailureApiTest {
     }
 
     private JsonNode chat(String s, String text) throws Exception {
+        return AccountAnswer.auto(send(s, text), t -> send(s, t));
+    }
+
+    private JsonNode send(String s, String text) throws Exception {
         return post("/api/chat", new AgentController.ChatRequest(s, text));
     }
 
@@ -122,7 +126,8 @@ class AgentBankFailureApiTest {
         assertThat(r.get("kind").asText()).isEqualTo("DRAFT");
         assertThat(r.get("draft").get("state").asText()).isEqualTo("AWAITING_CONFIRM");
         assertThat(r.get("gaps").toString()).contains("не проверен").contains("банк может отклонить");
-        assertThat(faults.calls("balance")).isEqualTo(2);
+        // по 2 попытки (с повтором): при вопросе «с какого счёта?» (показать остатки) и на шаге «Проверить остаток»
+        assertThat(faults.calls("balance")).isEqualTo(4);
 
         JsonNode why = chat(s, "почему?");
         assertThat(why.get("reply").asText()).contains("Остаток по счёту").contains("ошибкой 500")
@@ -137,8 +142,9 @@ class AgentBankFailureApiTest {
         JsonNode r = chat(s, "повтори последний платёж астре");
         assertThat(r.get("kind").asText()).isEqualTo("DRAFT");
         List<AuditEvent> calls = bankEvents(s, "/counterparties");
-        assertThat(calls).extracting(AuditEvent::type).containsExactly(AuditType.API_ERROR, AuditType.API_CALL);
-        assertThat(calls).extracting(e -> e.details().get("attempt")).containsExactly(1, 2);
+        // первое сообщение: сбой и успешный повтор; второе («первый» — выбор счёта) снова читает справочник
+        assertThat(calls.subList(0, 2)).extracting(AuditEvent::type).containsExactly(AuditType.API_ERROR, AuditType.API_CALL);
+        assertThat(calls.subList(0, 2)).extracting(e -> e.details().get("attempt")).containsExactly(1, 2);
     }
 
     @Test

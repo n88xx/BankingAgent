@@ -99,7 +99,7 @@ class AgentClarificationApiTest {
         assertThat(asked.get(0).details()).containsEntry("reason", "slot_missing").containsEntry("missing", List.of("counterparty"));
         assertThat(asked.get(1).details()).containsEntry("reason", "payer_account")
                 .containsEntry("missing", List.of("payerAccount"));
-        assertThat(String.valueOf(asked.get(1).details().get("explanation"))).contains("несколько счетов в BYN");
+        assertThat(String.valueOf(asked.get(1).details().get("explanation"))).contains("Ваши счета в BYN");
         assertThat(writes(s)).isZero();
     }
 
@@ -121,8 +121,8 @@ class AgentClarificationApiTest {
 
         JsonNode why = chat(s, "почему спросил?");
         assertThat(why.get("kind").asText()).isEqualTo("ANSWER");
-        assertThat(why.get("reply").asText()).contains("Почему я переспросил:").contains("несколько счетов в BYN")
-                .contains(ACC_1).contains("это решает владелец денег");
+        assertThat(why.get("reply").asText()).contains("Почему я переспросил:").contains("Ваши счета в BYN")
+                .contains(ACC_1).contains("счёт списания выбирает владелец денег");
 
         // «почему?» ожидание не сбросило: ответ на вопрос продолжает запрос
         JsonNode r = chat(s, ACC_2);

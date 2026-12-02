@@ -165,6 +165,12 @@ public class AgentService {
     private Optional<Reply> continueClarification(Session session, PendingClarification pending,
                                                   ParsedRequest request, String text) {
         Intent intent = request.intent();
+        if (intent == Intent.CONFIRM && pending.payerOptions().size() == 1 && session.activeDraft() == null
+                && FallbackParser.isExplicitConfirmation(text)) {
+            // «да» на вопрос «платить с единственного счёта X?»: выбор счёта, а не подпись — черновик ещё подтверждать
+            session.setPendingClarification(null);
+            return Optional.of(runPlan(session, pending.request(), pending.payerOptions().get(0)));
+        }
         if (intent == Intent.EXPLAIN || intent == Intent.CONFIRM) {
             return Optional.empty();
         }
@@ -302,7 +308,7 @@ public class AgentService {
                     missing.stream().map(p -> "В запросе нет: " + p.problem()).toList());
             return ok(composer.missingSlots(request, missing, pendingContext(session)));
         }
-        supersedeActiveDraft(session);
+        PaymentDraft superseded = supersedeActiveDraft(session);
 
         ExecutionContext ctx = new ExecutionContext(clientId, request, LocalDate.now(clock.withZone(MINSK)));
         ctx.setPreferredPayerAccount(preferredPayerAccount);
@@ -351,7 +357,8 @@ public class AgentService {
                         ctx.trace().clarificationReason(), ctx.payerOptions()));
             }
         }
-        return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
+        AgentResponse response = composer.compose(ctx, confirmation.timeoutSeconds());
+        return ok(superseded == null ? response : composer.withSupersededNotice(response, superseded));
     }
 
     /**
@@ -385,11 +392,13 @@ public class AgentService {
     }
 
     /** Новый запрос при неподтверждённом черновике: старый отменяется, подтвердить его уже нельзя. */
-    private void supersedeActiveDraft(Session session) {
+    private PaymentDraft supersedeActiveDraft(Session session) {
         PaymentDraft active = session.activeDraft();
         if (active != null) {
             confirmation.reject(session, active.id(), "заменён новым запросом");
+            return active;
         }
+        return null;
     }
 
     private void auditDraft(PaymentDraft draft) {
