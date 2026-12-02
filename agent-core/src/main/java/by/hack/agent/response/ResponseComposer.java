@@ -68,16 +68,39 @@ public class ResponseComposer {
 
     /** «Почему?» — объяснение из трассы последнего плана: шаги, факты с источниками, допущения, пробелы. */
     public AgentResponse explain(ExecutionContext ctx) {
+        return explain(ctx, null);
+    }
+
+    /**
+     * «Почему?» по контексту последнего ответа. pending — контекст висящего черновика (или null): если объясняем
+     * другой ответ (уточнение до вызовов банка), ответ всё равно несёт черновик, чтобы UI не убрал карточку.
+     */
+    public AgentResponse explain(ExecutionContext ctx, ExecutionContext pending) {
         if (ctx == null) {
             return AgentResponse.simple(Kind.ANSWER,
                     "В этой сессии я ещё ничего не делал, объяснять пока нечего.", List.of(EXAMPLE));
         }
         Trace t = ctx.trace();
-        StringBuilder sb = new StringBuilder("Вот что я сделал и на чём основывался.\nШаги:");
+        StringBuilder sb = new StringBuilder("Вот что я сделал и на чём основывался.");
+        if (t.clarificationReason() != null) {
+            sb.append("\nПочему я переспросил: ").append(t.clarificationReason());
+        }
+        if (t.failureReason() != null) {
+            sb.append("\nПочему не получилось: ").append(t.failureReason());
+        }
         List<StepView> steps = ctx.steps();
+        if (steps.isEmpty()) {
+            sb.append("\nВ банк я не обращался: сначала нужен ваш ответ.");
+        } else {
+            sb.append("\nШаги:");
+        }
         for (int i = 0; i < steps.size(); i++) {
             sb.append("\n").append(i + 1).append(". ").append(steps.get(i).title()).append(" — ")
                     .append(statusText(steps.get(i).status()));
+            String detail = stepDetail(t, steps.get(i));
+            if (detail != null) {
+                sb.append(" (").append(detail).append(")");
+            }
         }
         if (!t.facts().isEmpty()) {
             sb.append("\nФакты (из ответов банка):");
@@ -88,10 +111,64 @@ public class ResponseComposer {
             t.assumptions().forEach(a -> sb.append("\n• ").append(a));
         }
         if (!t.gaps().isEmpty()) {
-            sb.append("\nЧего я не знаю:");
+            sb.append("\nЧего я не знаю и как это влияет на вывод:");
             t.gaps().forEach(g -> sb.append("\n• ").append(g));
         }
+        if (pending != null && pending != ctx) {
+            AgentResponse base = build(pending, Kind.ANSWER, sb.toString());
+            return new AgentResponse(sb.toString(), Kind.ANSWER, base.plan(), base.draft(),
+                    t.facts().stream().map(f -> new FactView(f.text(), f.source())).toList(),
+                    List.copyOf(t.assumptions()), List.copyOf(t.gaps()), List.of());
+        }
         return build(ctx, Kind.ANSWER, sb.toString());
+    }
+
+    /** Пояснение к шагу из трассы (почему не выполнен / пропущен), если оно есть. */
+    private static String stepDetail(Trace t, StepView step) {
+        if (step.status() != StepStatus.FAILED && step.status() != StepStatus.SKIPPED) {
+            return null;
+        }
+        for (int i = t.steps().size() - 1; i >= 0; i--) {
+            Trace.TraceStep s = t.steps().get(i);
+            if (s.title().equals(step.title()) && s.detail() != null) {
+                return s.detail().replaceAll("[.\\s]+$", "");
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Не хватает обязательных слотов (DAY2 J1.8): спрашиваем всё недостающее сразу, известное повторяем —
+     * пользователь видит, что контекст сохранён. В банк не обращались.
+     */
+    public AgentResponse missingSlots(by.hack.agent.nlu.ParsedRequest request, List<SlotValidator.SlotProblem> missing,
+                                      ExecutionContext pending) {
+        StringBuilder sb = new StringBuilder("Чтобы подготовить платёж, уточните: ");
+        sb.append(String.join(", ", missing.stream().map(SlotValidator.SlotProblem::problem).toList())).append('.');
+        List<String> known = new ArrayList<>();
+        if (request.counterparty() != null) {
+            known.add("получатель «" + request.counterparty() + "»");
+        }
+        if (request.amount() != null) {
+            known.add("сумма " + request.amount() + " BYN");
+        }
+        if (request.purpose() != null) {
+            known.add("назначение «" + request.purpose() + "»");
+        }
+        if (!known.isEmpty()) {
+            sb.append(" Уже знаю: ").append(String.join(", ", known)).append('.');
+        }
+        sb.append(" Например: «5000 астре, оплата по договору». Черновик пока не создан, в банк ничего не отправлено.");
+        if (pending != null) {
+            sb.append(' ').append(pendingNote(pending));
+            return buildWithoutSuggestions(pending, Kind.CLARIFICATION, sb.toString());
+        }
+        return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), List.of("5000 астре, оплата по договору"));
+    }
+
+    /** «нет» в ответ на уточнение без черновика: запрос отменён, ничего не делаем. */
+    public AgentResponse clarificationCancelled() {
+        return AgentResponse.simple(Kind.ANSWER, "Хорошо, запрос отменён. В банк ничего не отправлено.", List.of(EXAMPLE));
     }
 
     public AgentResponse unsupported(Intent intent) {

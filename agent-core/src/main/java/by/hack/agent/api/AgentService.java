@@ -21,6 +21,7 @@ import by.hack.agent.nlu.ParsedRequest;
 import by.hack.agent.planning.Planner;
 import by.hack.agent.response.AgentResponse;
 import by.hack.agent.response.ResponseComposer;
+import by.hack.agent.session.PendingClarification;
 import by.hack.agent.session.Session;
 import by.hack.agent.session.SessionStore;
 import by.hack.agent.validation.SlotValidator;
@@ -87,6 +88,13 @@ public class AgentService {
             ParsedRequest request = parser.parse(text);
             audit.event(AuditType.INTENT_PARSED, null, intentDetails(request, "fallback"));
 
+            PendingClarification pending = session.pendingClarification();
+            if (pending != null) {
+                Optional<Reply> continued = continueClarification(session, pending, request, text);
+                if (continued.isPresent()) {
+                    return continued.get();
+                }
+            }
             return switch (request.intent()) {
                 case CONFIRM -> confirmByText(session, text);
                 case REJECT -> rejectByText(session);
@@ -107,6 +115,7 @@ public class AgentService {
         // об истечении кнопочный ответ говорит сам (409 «время истекло» + draft в состоянии EXPIRED)
         return guarded(session, false, () -> {
             ExecutionContext ctx = confirmation.confirm(session, draftId, hash, "button");
+            session.setExplainContext(ctx);
             return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
         });
     }
@@ -133,13 +142,100 @@ public class AgentService {
         }
         return guarded(session, false, () -> {
             ExecutionContext ctx = confirmation.reject(session, draftId, "пользователь отменил");
+            session.setExplainContext(ctx);
             return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
         });
     }
 
     // ------------------------------------------------------------------------
 
+    /**
+     * Ответ на уточнение (DAY2 J1.8). «почему?» и «да» ожидание не трогают (empty → обычная обработка);
+     * «нет» сбрасывает ожидание; другой явный интент — новый запрос, ожидание сброшено. Сообщение без интента или
+     * с тем же интентом сливается с ожидающим запросом: новые слоты заменяют старые, остальные сохраняются.
+     */
+    private Optional<Reply> continueClarification(Session session, PendingClarification pending,
+                                                  ParsedRequest request, String text) {
+        Intent intent = request.intent();
+        if (intent == Intent.EXPLAIN || intent == Intent.CONFIRM) {
+            return Optional.empty();
+        }
+        session.setPendingClarification(null);
+        if (intent == Intent.REJECT) {
+            if (session.activeDraft() != null) {
+                return Optional.empty(); // «нет» отменяет и висящий черновик — обычный путь
+            }
+            return Optional.of(ok(composer.clarificationCancelled()));
+        }
+        if (intent != Intent.UNKNOWN && intent != pending.request().intent()) {
+            return Optional.empty();
+        }
+        if (!pending.payerOptions().isEmpty()) {
+            String account = pickAccount(pending.payerOptions(), text);
+            if (account != null) {
+                // ответ — выбор счёта: цифры из номера счёта не сумма, слоты из этого сообщения не берём
+                return Optional.of(runPlan(session, pending.request(), account));
+            }
+        }
+        ParsedRequest slots = intent == Intent.UNKNOWN ? parser.parseContinuation(text) : request;
+        return Optional.of(runPlan(session, merge(pending, slots), null));
+    }
+
+    /** Слоты ответа поверх ожидающего запроса. Свободный текст при известном получателе и без назначения — назначение. */
+    private static ParsedRequest merge(PendingClarification pending, ParsedRequest slots) {
+        ParsedRequest base = pending.request();
+        String counterparty = slots.counterparty();
+        String purpose = slots.purpose();
+        if (purpose == null && counterparty != null && base.counterparty() != null
+                && pending.missing().contains("purpose") && !pending.missing().contains("counterparty")) {
+            // «переведи 5000 астре» → «назначение?» → «товары»: это назначение, а не новый получатель
+            purpose = counterparty;
+            counterparty = null;
+        }
+        return new ParsedRequest(base.intent(),
+                counterparty != null ? counterparty : base.counterparty(),
+                slots.amount() != null ? slots.amount() : base.amount(),
+                purpose != null ? purpose : base.purpose(),
+                slots.dateFrom() != null ? slots.dateFrom() : base.dateFrom(),
+                slots.dateTo() != null ? slots.dateTo() : base.dateTo(),
+                slots.documentRef() != null ? slots.documentRef() : base.documentRef());
+    }
+
+    /**
+     * Счёт из вариантов по ответу: полный IBAN, последние 4 цифры или порядковый номер («первый», «2»).
+     * Несколько совпадений или ни одного — null (переспросим).
+     */
+    static String pickAccount(List<String> options, String text) {
+        String compact = text.replaceAll("\\s+", "").toUpperCase(java.util.Locale.ROOT);
+        List<String> full = options.stream()
+                .filter(o -> compact.contains(o.replaceAll("\\s+", "").toUpperCase(java.util.Locale.ROOT))).toList();
+        if (full.size() == 1) {
+            return full.get(0);
+        }
+        java.util.regex.Matcher digits = java.util.regex.Pattern.compile("\\d{4,}").matcher(text);
+        while (digits.find()) {
+            String d = digits.group();
+            List<String> bySuffix = options.stream().filter(o -> o.endsWith(d)).toList();
+            if (bySuffix.size() == 1) {
+                return bySuffix.get(0);
+            }
+        }
+        String t = text.toLowerCase(java.util.Locale.ROOT).strip();
+        String[][] ordinals = {{"перв", "1"}, {"втор", "2"}, {"трет", "3"}};
+        for (int i = 0; i < ordinals.length && i < options.size(); i++) {
+            if (t.matches("(?s).*(?<!\\p{L})" + ordinals[i][0] + ".*") || t.matches("^(?:со\\s+)?(?:сч[её]та\\s+)?№?\\s*"
+                    + ordinals[i][1] + "\\W*$")) {
+                return options.get(i);
+            }
+        }
+        return null;
+    }
+
     private Reply runPlan(Session session, ParsedRequest request) {
+        return runPlan(session, request, null);
+    }
+
+    private Reply runPlan(Session session, ParsedRequest request, String preferredPayerAccount) {
         // слоты проверяет код, а не модель, и при любом интенте со слотами — даже если плана для него пока нет:
         // «переведи -500 астре» должно дать «сумма должна быть больше нуля», а не «этого я пока не умею».
         // Некорректный или неподдерживаемый слот — уточнение до любых вызовов банка, висящий черновик не трогаем.
@@ -150,12 +246,23 @@ public class AgentService {
         if (request.intent() != Intent.UNKNOWN) {
             List<SlotValidator.SlotProblem> problems = slotValidator.validate(request);
             if (!problems.isEmpty()) {
+                List<String> slots = problems.stream().map(SlotValidator.SlotProblem::slot).distinct().toList();
+                String reason = "Значения в запросе неверны: " + problems.stream().map(SlotValidator.SlotProblem::problem)
+                        .collect(java.util.stream.Collectors.joining(" ")) + " С неверным значением черновик не строю "
+                        + "и в банк не обращаюсь: ошибка не должна покинуть клиента.";
                 Map<String, Object> details = new LinkedHashMap<>();
                 details.put("reason", "slot_invalid");
                 details.put("intent", request.intent().name());
-                details.put("slots", problems.stream().map(SlotValidator.SlotProblem::slot).toList());
+                details.put("slots", slots);
+                details.put("missing", slots);
+                details.put("explanation", reason);
                 details.put("supported", plan.isPresent());
                 audit.event(AuditType.CLARIFICATION_ASKED, null, details);
+                // повтор исправленную сумму всё равно не примет: ожидание не сохраняем, иначе любой ответ
+                // («ок») молча собрал бы черновик со старой суммой
+                boolean canContinue = plan.isPresent() && request.intent() != Intent.REPEAT_PAYMENT;
+                rememberClarification(session, request, canContinue ? withoutSlots(request, slots) : null, slots,
+                        reason, List.of(), problems.stream().map(p -> "Неверное значение: " + p.problem()).toList());
                 return ok(composer.invalidSlots(request.intent(), problems, request.counterparty(),
                         pendingContext(session), plan.isPresent()));
             }
@@ -165,9 +272,28 @@ public class AgentService {
                     "intent", request.intent().name()));
             return ok(composer.unsupported(request.intent(), pendingContext(session)));
         }
+        List<SlotValidator.SlotProblem> missing = slotValidator.missing(request);
+        if (!missing.isEmpty()) {
+            List<String> slots = missing.stream().map(SlotValidator.SlotProblem::slot).toList();
+            String reason = "Не хватало: " + missing.stream().map(SlotValidator.SlotProblem::problem)
+                    .collect(java.util.stream.Collectors.joining(", ")) + ". "
+                    + slots.stream().map(SlotValidator::whyNeeded).map(AgentService::capitalize)
+                    .collect(java.util.stream.Collectors.joining("; ")) + ". Угадывать эти значения я не вправе: "
+                    + "это решение владельца денег, поэтому спросил.";
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("reason", "slot_missing");
+            details.put("intent", request.intent().name());
+            details.put("missing", slots);
+            details.put("explanation", reason);
+            audit.event(AuditType.CLARIFICATION_ASKED, null, details);
+            rememberClarification(session, request, request, slots, reason, List.of(),
+                    missing.stream().map(p -> "В запросе нет: " + p.problem()).toList());
+            return ok(composer.missingSlots(request, missing, pendingContext(session)));
+        }
         supersedeActiveDraft(session);
 
         ExecutionContext ctx = new ExecutionContext(clientId, request, LocalDate.now(clock.withZone(MINSK)));
+        ctx.setPreferredPayerAccount(preferredPayerAccount);
         session.setContext(ctx);
         audit.event(AuditType.PLAN_BUILT, null, Map.of("intent", request.intent().name(),
                 "steps", plan.get().steps().stream().map(Step::title).toList()));
@@ -185,9 +311,56 @@ public class AgentService {
             }
         }
         if (outcome == ExecutionOutcome.EMPTY) {
-            audit.event(AuditType.CLARIFICATION_ASKED, null, Map.of("reason", String.valueOf(ctx.message())));
+            boolean payer = !ctx.payerOptions().isEmpty();
+            if (ctx.trace().clarificationReason() == null) {
+                ctx.trace().clarification(ctx.message());
+            }
+            List<String> slots = payer ? List.of("payerAccount")
+                    : ctx.counterparty() == null && request.intent() != Intent.STATUS_CHECK ? List.of("counterparty") : List.of();
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("reason", payer ? "payer_account" : ctx.draft() != null ? "slot_invalid"
+                    : ctx.counterparty() == null ? "not_found" : "empty_result");
+            details.put("intent", request.intent().name());
+            details.put("missing", slots);
+            details.put("explanation", ctx.trace().clarificationReason());
+            audit.event(AuditType.CLARIFICATION_ASKED, null, details);
+            if (ctx.draft() == null) {
+                // контекст сохраняем: «найди платёж ромашке» → нет такого → «астре» продолжит тот же запрос
+                session.setPendingClarification(new PendingClarification(request, slots,
+                        ctx.trace().clarificationReason(), ctx.payerOptions()));
+            }
         }
         return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
+    }
+
+    /**
+     * Запомнить уточнение до запуска плана: ожидание в сессии (если операцию можно продолжить) и контекст для
+     * «почему спросил?». Висящий черновик (session.context) не трогаем.
+     */
+    private void rememberClarification(Session session, ParsedRequest asked, ParsedRequest toContinue, List<String> slots,
+                                       String reason, List<String> payerOptions, List<String> gaps) {
+        if (toContinue != null) {
+            session.setPendingClarification(new PendingClarification(toContinue, slots, reason, payerOptions));
+        }
+        ExecutionContext explainCtx = new ExecutionContext(clientId, asked, LocalDate.now(clock.withZone(MINSK)));
+        explainCtx.trace().clarification(reason);
+        gaps.forEach(explainCtx.trace()::gap);
+        session.setExplainContext(explainCtx);
+    }
+
+    /** Запрос без указанных слотов: неверные значения ждём заново, остальные сохраняются. */
+    private static ParsedRequest withoutSlots(ParsedRequest r, List<String> slots) {
+        return new ParsedRequest(r.intent(),
+                slots.contains("counterparty") ? null : r.counterparty(),
+                slots.contains("amount") ? null : r.amount(),
+                slots.contains("purpose") ? null : r.purpose(),
+                slots.contains("dateFrom") || slots.contains("dateTo") ? null : r.dateFrom(),
+                slots.contains("dateFrom") || slots.contains("dateTo") ? null : r.dateTo(),
+                slots.contains("documentRef") ? null : r.documentRef());
+    }
+
+    private static String capitalize(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     /** Новый запрос при неподтверждённом черновике: старый отменяется, подтвердить его уже нельзя. */
@@ -224,6 +397,7 @@ public class AgentService {
             return ok(composer.pendingDraftHint(session.context(), confirmation.timeoutSeconds()));
         }
         ExecutionContext ctx = confirmation.confirm(session, active.id(), active.hash(), "chat");
+        session.setExplainContext(ctx);
         return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
     }
 
@@ -233,11 +407,12 @@ public class AgentService {
             return ok(composer.nothingToConfirm(Intent.REJECT));
         }
         ExecutionContext ctx = confirmation.reject(session, active.id(), "пользователь отменил");
+        session.setExplainContext(ctx);
         return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
     }
 
     private Reply explain(Session session) {
-        AgentResponse response = composer.explain(session.context());
+        AgentResponse response = composer.explain(session.explainContext(), pendingContext(session));
         audit.event(AuditType.EXPLANATION_GIVEN, session.draft(),
                 Map.of("facts", response.facts().size(), "steps", response.plan().size()));
         return ok(response);

@@ -276,7 +276,7 @@ class AgentFailureApiTest {
         String s = UUID.randomUUID().toString();
         JsonNode draft = chat(s, "повтори последний платёж астре").get("draft");
         assertThat(confirm(s, draft).get("kind").asText()).isEqualTo("RESULT");
-        doThrow(new IllegalStateException("сбой объяснения")).when(composer).explain(any());
+        doThrow(new IllegalStateException("сбой объяснения")).when(composer).explain(any(), any());
 
         JsonNode r = chat(s, "почему?");
         assertThat(r.get("kind").asText()).isEqualTo("ERROR");

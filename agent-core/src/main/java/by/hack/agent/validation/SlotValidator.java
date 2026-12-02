@@ -38,6 +38,42 @@ public class SlotValidator {
         return problems;
     }
 
+    /**
+     * Обязательные слоты, которых нет в запросе (PLAN.md §4). Проверяется после validate(): сначала исправить
+     * неверное («-500»), потом дозаполнить недостающее. Для повтора получатель проверяет сам план (шаг поиска
+     * контрагента), здесь — только новый платёж: получатель, сумма, назначение.
+     */
+    public List<SlotProblem> missing(ParsedRequest r) {
+        List<SlotProblem> missing = new ArrayList<>();
+        if (r.intent() == Intent.CREATE_PAYMENT) {
+            if (blank(r.counterparty())) {
+                missing.add(new SlotProblem("counterparty", "кому платить (получатель)"));
+            }
+            if (blank(r.amount())) {
+                missing.add(new SlotProblem("amount", "сколько (сумма в BYN)"));
+            }
+            if (blank(r.purpose())) {
+                missing.add(new SlotProblem("purpose", "назначение платежа"));
+            }
+        }
+        return missing;
+    }
+
+    /** Почему без слота нельзя — для «почему спросил?». */
+    public static String whyNeeded(String slot) {
+        return switch (slot) {
+            case "counterparty" -> "без получателя не знаю, чьи реквизиты подставить";
+            case "amount" -> "без суммы не знаю, сколько платить";
+            case "purpose" -> "без назначения банк не примет платёжное поручение";
+            case "payerAccount" -> "без счёта списания не знаю, откуда платить";
+            default -> "без этого значения операцию не выполнить";
+        };
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+
     private static void checkFormats(ParsedRequest r, List<SlotProblem> problems) {
         if (r.counterparty() != null && r.counterparty().length() > MAX_COUNTERPARTY_LENGTH) {
             problems.add(new SlotProblem("counterparty", "Название получателя слишком длинное."));

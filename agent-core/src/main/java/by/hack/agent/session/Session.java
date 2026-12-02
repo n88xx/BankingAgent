@@ -18,6 +18,8 @@ public class Session {
     private final String id;
     private final Object lock = new Object();
     private ExecutionContext context;
+    private ExecutionContext explainContext;
+    private PendingClarification pendingClarification;
     private volatile Instant lastActivity;
     /** Черновик истёк (в т.ч. фоновой проверкой), а пользователю об этом ещё не сказали. */
     private boolean expiryUnreported;
@@ -63,8 +65,30 @@ public class Session {
         return context;
     }
 
+    /** Новый план: его контекст — и источник черновика, и то, что объясняет «почему?». */
     public void setContext(ExecutionContext context) {
         this.context = context;
+        this.explainContext = context;
+    }
+
+    /**
+     * Контекст для «почему?»: последний ответ пользователю. Отличается от context(), когда агент ответил без плана
+     * (уточнение до вызовов банка), а висящий черновик в context() трогать нельзя.
+     */
+    public ExecutionContext explainContext() {
+        return explainContext != null ? explainContext : context;
+    }
+
+    public void setExplainContext(ExecutionContext explainContext) {
+        this.explainContext = explainContext;
+    }
+
+    public PendingClarification pendingClarification() {
+        return pendingClarification;
+    }
+
+    public void setPendingClarification(PendingClarification pendingClarification) {
+        this.pendingClarification = pendingClarification;
     }
 
     /** Черновик последнего плана (в любом состоянии) или null. */
