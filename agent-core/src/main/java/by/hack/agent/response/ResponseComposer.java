@@ -30,6 +30,14 @@ import static by.hack.agent.bank.PaydocAttr.*;
 public class ResponseComposer {
 
     static final String EXAMPLE = "Повтори последний платёж астра";
+    /** Что агент умеет — для ответа на непонятный или неподдерживаемый запрос. */
+    static final String CAPABILITIES = "Я умею: найти платёж («найди последний платёж астра»), повторить его "
+            + "(«повтори последний платёж астра»), подготовить черновик нового платежа («сделай черновик платежа астре "
+            + "на 500, оплата по договору»), показать остаток, спрогнозировать, хватит ли денег до конца месяца, "
+            + "и сказать, что с отправленным документом.";
+    /** Подсказки к ответу «не понял»: по одной на основные операции. */
+    static final List<String> CAPABILITY_EXAMPLES = List.of(EXAMPLE, "Сделай черновик платежа астре",
+            "Какой у меня остаток?", "Хватит денег до конца месяца?");
 
     /** Начало ответа, если черновик истёк, а пользователю об этом ещё не сказали (R3.5). */
     public static final String EXPIRED_NOTE = "Время на подтверждение прежнего черновика истекло, он аннулирован, "
@@ -187,9 +195,9 @@ public class ResponseComposer {
             return buildWithoutSuggestions(pending, Kind.CLARIFICATION, head + pendingNote(pending));
         }
         String reply = intent == Intent.UNKNOWN
-                ? "Не понял запрос. Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра»."
-                : "Этого я пока не умею. Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра».";
-        return AgentResponse.simple(Kind.CLARIFICATION, reply, List.of(EXAMPLE));
+                ? "Не понял запрос. " + CAPABILITIES
+                : "Этого я пока не умею. " + CAPABILITIES;
+        return AgentResponse.simple(Kind.CLARIFICATION, reply, CAPABILITY_EXAMPLES);
     }
 
     public AgentResponse invalidSlots(Intent intent, List<SlotValidator.SlotProblem> problems, String counterparty) {
@@ -225,7 +233,7 @@ public class ResponseComposer {
             sb.append("Но и с исправленными данными эту операцию я пока не умею выполнять")
                     .append(producesDraft(intent) ? ": черновик не создан, в банк ничего не отправлено. "
                             : ", в банк ничего не отправлено. ")
-                    .append("Сейчас я умею повторять платежи контрагентам, например: «повтори последний платёж астра».");
+                    .append(CAPABILITIES);
             return AgentResponse.simple(Kind.CLARIFICATION, sb.toString(), List.of(EXAMPLE));
         }
         if (pending != null) {
