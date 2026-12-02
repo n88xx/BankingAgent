@@ -116,8 +116,34 @@ public class AuditingBankClient implements BankClient {
         }
     }
 
+    /**
+     * GET повторяется ровно один раз на 5xx и таймаут (status=0): чтение безопасно повторять, а сбой АБС часто
+     * разовый. Каждая попытка — отдельный вызов со своим X-Request-ID и своей записью (details.attempt = 1, 2).
+     * Изменяющие вызовы (POST / PATCH / sign) не повторяются никогда: банк мог выполнить первый, и повтор создал бы
+     * второй документ.
+     */
     private <T> T call(String method, String endpoint, PaymentDraft draft, int okStatus, Map<String, Object> request,
                        Supplier<T> action, Function<T, Map<String, Object>> resultDetails) {
+        if (!"GET".equals(method)) {
+            return attempt(method, endpoint, draft, okStatus, request, action, resultDetails, 0);
+        }
+        try {
+            return attempt(method, endpoint, draft, okStatus, request, action, resultDetails, 1);
+        } catch (BankApiException e) {
+            if (e.status() != 0 && e.status() < 500) {
+                throw e; // 4xx — банк ответил по существу, повтор ничего не изменит
+            }
+            return attempt(method, endpoint, draft, okStatus, request, action, resultDetails, 2);
+        }
+    }
+
+    /** Одна попытка вызова банка. attempt = 0 — изменяющий вызов (без номера попытки), 1 / 2 — попытки GET. */
+    private <T> T attempt(String method, String endpoint, PaymentDraft draft, int okStatus, Map<String, Object> query,
+                          Supplier<T> action, Function<T, Map<String, Object>> resultDetails, int attempt) {
+        Map<String, Object> request = new LinkedHashMap<>(query);
+        if (attempt > 0) {
+            request.put("attempt", attempt);
+        }
         String requestId = UUID.randomUUID().toString();
         if (!"GET".equals(method)) {
             // след в журнале ДО обращения к банку: если процесс упадёт после sign, попытка всё равно видна;

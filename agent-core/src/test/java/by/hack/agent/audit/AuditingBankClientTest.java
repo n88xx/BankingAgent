@@ -76,6 +76,93 @@ class AuditingBankClientTest {
         assertThat(audit.forSession("other")).isEmpty();
     }
 
+    /** Делегат, который первые failures вызовов бросает заданную ошибку (5xx, таймаут, 4xx). */
+    static class FlakyBank extends FakeBankClient {
+        int failures;
+        BankApiException error;
+        int balanceCalls;
+        int createCalls;
+
+        FlakyBank(ObjectMapper mapper, Path dir) {
+            super(mapper, dir);
+        }
+
+        private void maybeFail() {
+            if (failures > 0) {
+                failures--;
+                throw error;
+            }
+        }
+
+        @Override
+        public by.hack.agent.bank.dto.BalanceDto getBalance(String accountNumber) {
+            balanceCalls++;
+            maybeFail();
+            return super.getBalance(accountNumber);
+        }
+
+        @Override
+        public long createDocument(long clientId, PaymentDraft draft) {
+            createCalls++;
+            maybeFail();
+            return super.createDocument(clientId, draft);
+        }
+    }
+
+    private FlakyBank flaky(int failures, BankApiException error) {
+        FlakyBank f = new FlakyBank(mapper, tmp.resolve("data"));
+        f.failures = failures;
+        f.error = error;
+        bank = new AuditingBankClient(f, audit);
+        return f;
+    }
+
+    @Test
+    void getIsRetriedOnceOn5xxWithNewRequestId() throws Exception {
+        FlakyBank f = flaky(1, new BankApiException(500, "Сбой АБС"));
+        assertThat(bank.getBalance(TestBankData.PAYER).balance()).isEqualTo("24950.00");
+        assertThat(f.balanceCalls).isEqualTo(2);
+        List<JsonNode> lines = lines();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.get(0).get("type").asText()).isEqualTo("API_ERROR");
+        assertThat(lines.get(0).get("httpStatus").asInt()).isEqualTo(500);
+        assertThat(lines.get(0).get("details").get("attempt").asInt()).isEqualTo(1);
+        assertThat(lines.get(1).get("type").asText()).isEqualTo("API_CALL");
+        assertThat(lines.get(1).get("details").get("attempt").asInt()).isEqualTo(2);
+        assertThat(lines.get(0).get("requestId").asText()).isNotEqualTo(lines.get(1).get("requestId").asText());
+    }
+
+    @Test
+    void getIsRetriedOnceOnTimeoutAndSecondFailureIsThrown() throws Exception {
+        FlakyBank f = flaky(5, new BankApiException(0, "Банк не ответил за 5 с"));
+        assertThatThrownBy(() -> bank.getBalance(TestBankData.PAYER)).isInstanceOf(BankApiException.class);
+        assertThat(f.balanceCalls).isEqualTo(2);
+        assertThat(lines()).extracting(l -> l.get("details").get("attempt").asInt()).containsExactly(1, 2);
+        assertThat(lines()).extracting(l -> l.get("type").asText()).containsExactly("API_ERROR", "API_ERROR");
+    }
+
+    @Test
+    void getIsNotRetriedOn4xx() throws Exception {
+        FlakyBank f = flaky(5, new BankApiException(404, "Счёт не найден"));
+        assertThatThrownBy(() -> bank.getBalance(TestBankData.PAYER)).isInstanceOf(BankApiException.class);
+        assertThat(f.balanceCalls).isEqualTo(1);
+        assertThat(lines()).hasSize(1);
+    }
+
+    @Test
+    void writeIsNeverRetried() throws Exception {
+        FlakyBank f = flaky(5, new BankApiException(500, "Сбой АБС"));
+        PaymentDraft draft = new PaymentDraft("d-1",
+                List.of(new DraftField("COMMON_COLUMNS_AMOUNT", "Сумма", "5000.00", FieldSource.API, null)));
+        draft.confirm();
+        assertThatThrownBy(() -> bank.createDocument(CLIENT, draft)).isInstanceOf(BankApiException.class);
+        assertThat(f.createCalls).isEqualTo(1);
+        // фаза request + одна ошибка, без attempt
+        List<JsonNode> lines = lines();
+        assertThat(lines).hasSize(2);
+        assertThat(lines).allMatch(l -> !l.get("details").has("attempt"));
+    }
+
     @Test
     void bankErrorIsLoggedAsApiError() throws Exception {
         assertThatThrownBy(() -> bank.getBalance("BY00NOPE")).isInstanceOf(BankApiException.class);
