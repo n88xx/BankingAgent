@@ -33,6 +33,7 @@ public class Planner {
             case CREATE_PAYMENT -> Optional.of(new Plan(intent, repeatPayment.createSteps()));
             case FIND_PAYMENT -> Optional.of(new Plan(intent, lookup.findSteps()));
             case BALANCE -> Optional.of(new Plan(intent, lookup.balanceSteps()));
+            case STATUS_CHECK -> Optional.of(new Plan(intent, lookup.statusSteps()));
             default -> Optional.empty();
         };
     }

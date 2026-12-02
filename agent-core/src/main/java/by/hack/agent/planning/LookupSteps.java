@@ -281,6 +281,120 @@ class LookupSteps {
         return StepResult.ok();
     }
 
+    // ================================================================== STATUS_CHECK
+
+    static final String FIND_DOCUMENT = "Найти документ";
+    static final String EXPLAIN_STATUS = "Объяснить статус";
+    static final String PATH = "Путь документа: Черновик → Готов к подписанию → Принят банком → Исполнен (или Отклонён).";
+
+    List<Step> statusSteps() {
+        return List.of(
+                new Step(FIND_DOCUMENT, this::findDocument),
+                new Step(EXPLAIN_STATUS, this::explainStatus));
+    }
+
+    /**
+     * Какой документ: названный номер (documentRef) → документ, отправленный в этой сессии → последний платёж
+     * получателю (если назван) → последний платёж клиента. Выбор без явного номера — допущение в трассе.
+     */
+    private StepResult findDocument(ExecutionContext ctx) {
+        String query = ctx.request().counterparty();
+        if (query != null && !query.isBlank()) {
+            StepResult cp = payments.findCounterparty(ctx, name -> "Что с платежом " + name + "?");
+            if (cp.kind() != StepResult.Kind.OK) {
+                return cp;
+            }
+        }
+        List<DocumentDto> all;
+        try {
+            all = loadPayments(bank, ctx, null, null);
+        } catch (BankApiException e) {
+            return bankUnavailable(ctx, "GET " + documentsPath(ctx), e, "найти документ и узнать его статус",
+                    "Не могу узнать статус: история документов сейчас недоступна. Попробуйте позже");
+        }
+        String src = "GET " + documentsPath(ctx) + "?docType=PAYDOCBY";
+        Comparator<DocumentDto> byDate = Comparator
+                .comparing((DocumentDto d) -> docDate(d), Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparingLong(DocumentDto::id);
+        String ref = ctx.request().documentRef();
+        DocumentDto doc;
+        if (ref != null) {
+            doc = all.stream().filter(d -> ref.strip().equals(nvl(d.attribute(DOC_NUMBER)).strip())
+                    || ref.strip().equals(String.valueOf(d.id()))).max(byDate).orElse(null);
+            if (doc == null) {
+                ctx.trace().gap("Документа № " + ref + " нет среди платёжных документов клиента (" + all.size() + ")");
+                ctx.trace().clarification("Документа с номером " + ref + " нет в истории: проверьте номер");
+                ctx.suggest("Что с моим платежом?");
+                ctx.suggest("Найди последний платёж");
+                return StepResult.empty("Документ № " + ref + " не нашёл среди ваших платёжных документов. Проверьте номер.");
+            }
+            ctx.trace().fact("Документ № " + ref + " найден (id " + doc.id() + ")", src + " → id, " + DOC_NUMBER);
+        } else if (ctx.sessionDocumentId() != null && ctx.counterparty() == null
+                && all.stream().anyMatch(d -> d.id() == ctx.sessionDocumentId())) {
+            doc = all.stream().filter(d -> d.id() == ctx.sessionDocumentId()).findFirst().orElseThrow();
+            ctx.trace().fact("Документ id " + doc.id() + " отправлен в банк в этой сессии", src + " → id");
+            ctx.trace().assumption("Номер не назван — беру документ, который вы отправили в этом разговоре");
+        } else {
+            CounterpartyDto cp = ctx.counterparty();
+            doc = all.stream().filter(d -> cp == null || isTo(d, cp)).max(byDate).orElse(null);
+            if (doc == null) {
+                ctx.trace().gap(cp == null ? "У клиента нет платёжных документов" : "Платежей в адрес " + cp.name() + " нет");
+                ctx.suggest("Найди последний платёж");
+                return StepResult.empty(cp == null ? "Платёжных документов у вас пока нет, проверять нечего."
+                        : "Платежей в адрес " + cp.name() + " не нашёл.");
+            }
+            ctx.trace().assumption("Номер документа не назван — беру последний по дате платёж"
+                    + (cp == null ? " клиента" : " в адрес " + cp.name()));
+        }
+        ctx.setLastDocument(doc);
+        return StepResult.ok();
+    }
+
+    private StepResult explainStatus(ExecutionContext ctx) {
+        DocumentDto d = ctx.lastDocument();
+        String src = "GET " + documentsPath(ctx) + " → документ " + d.id() + ", ";
+        String number = nvl(d.attribute(DOC_NUMBER));
+        ctx.trace().fact("Документ № " + number + " от " + nvl(d.attribute(DOC_DATE)) + " на " + nvl(d.attribute(AMOUNT))
+                + " BYN, получатель " + nvl(d.attribute(CONTRAGENT)), src + DOC_NUMBER + ", " + DOC_DATE + ", " + AMOUNT + ", " + CONTRAGENT);
+        if (d.status() == null) {
+            ctx.trace().gap("Банк не вернул статус документа " + d.id());
+            ctx.setAnswer("Документ № " + number + " найден, но банк не сообщил его статус. " + PATH
+                    + " Уточнить этап сейчас не могу — спросите ещё раз чуть позже.");
+            return StepResult.ok();
+        }
+        ctx.trace().fact("Статус: «" + d.status().name() + "» (id " + d.status().id() + ")", src + "status.id, status.name");
+        String received = d.attribute(DATE_RECEIVED);
+        String executed = d.attribute(DATE_EXECUTION);
+        if (received != null) {
+            ctx.trace().fact("Принят банком " + received, src + DATE_RECEIVED);
+        }
+        if (executed != null) {
+            ctx.trace().fact("Исполнен " + executed, src + DATE_EXECUTION);
+        }
+        String stage = switch (d.status().id()) {
+            case 17001 -> "Это черновик: документ создан, но не заполнен и не подписан. На исполнение в банк он не отправлен.";
+            case 17010 -> "Реквизиты заполнены, документ ждёт подписи. Пока его не подписали, банк его не исполнит.";
+            case 17020 -> "Документ принят банком" + (received != null ? " " + received : "") + ". Это ещё не исполнение: "
+                    + "дальше проверки банка и межбанковский расчёт. Когда платёж исполнят, статус сменится на «Исполнен».";
+            case 17041 -> "Банк исполнил платёж" + (executed != null ? " " + executed : "") + ": списание проведено. "
+                    + "Зачисление на счёт получателя подтверждает уже банк получателя.";
+            case 17050 -> "Банк отклонил документ" + (d.status().businessDescription() != null
+                    ? ": " + d.status().businessDescription() : "") + ". Платёж не исполнен; исправьте причину и отправьте новый документ.";
+            default -> "Статус «" + d.status().name() + "» — его этап на пути документа мне неизвестен.";
+        };
+        if (d.status().id() == 17050 && d.status().businessDescription() == null) {
+            ctx.trace().gap("Банк не сообщил причину отклонения");
+        }
+        if (d.status().id() == 17020) {
+            ctx.trace().gap("Принят банком ≠ исполнен: исполнение ещё не подтверждено");
+        }
+        ctx.setAnswer("Документ № " + number + " от " + nvl(d.attribute(DOC_DATE)) + " на " + nvl(d.attribute(AMOUNT))
+                + " BYN (получатель " + nvl(d.attribute(CONTRAGENT)) + "): статус «" + d.status().name() + "». "
+                + stage + " " + PATH);
+        ctx.suggest("Почему?");
+        return StepResult.ok();
+    }
+
     // ================================================================== вспомогательное
 
     private static String alpha(BalanceDto b) {

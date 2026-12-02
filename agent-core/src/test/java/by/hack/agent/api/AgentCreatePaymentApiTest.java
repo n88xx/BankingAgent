@@ -216,4 +216,29 @@ class AgentCreatePaymentApiTest {
         assertThat(field(d, "PAYMENT_PURPOSE").get("value").asText()).isEqualTo("за цветы");
         assertThat(field(d, "COMMON_COLUMNS_AMOUNT").get("value").asText()).isEqualTo("300.00");
     }
+
+    /** Сценарий 10: после отправки «что с моим платежом?» → «Принят банком, это ещё не исполнение…». */
+    @Test
+    void statusAfterSendingSaysAcceptedIsNotExecuted() throws Exception {
+        String s = UUID.randomUUID().toString();
+        JsonNode draft = chat(s, "повтори последний платёж астре").get("draft");
+        MvcResult c = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/drafts/" + draft.get("id").asText() + "/confirm")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(new AgentController.ConfirmRequest(s, draft.get("hash").asText())))).andReturn();
+        assertThat(mapper.readTree(c.getResponse().getContentAsByteArray()).get("kind").asText()).isEqualTo("RESULT");
+        int writesBefore = writes(s).size();
+
+        JsonNode r = chat(s, "что с моим платежом?");
+        assertThat(r.get("kind").asText()).isEqualTo("ANSWER");
+        assertThat(r.get("reply").asText()).contains("статус «Принят банком»").contains("Это ещё не исполнение")
+                .contains("межбанковский расчёт").contains("Путь документа: Черновик → Готов к подписанию → Принят банком")
+                .doesNotContain("переведено").doesNotContain("деньги отправлены");
+        assertThat(r.get("assumptions").toString()).contains("вы отправили в этом разговоре");
+        assertThat(r.get("facts").toString()).contains("status.id, status.name");
+        assertThat(writes(s)).hasSize(writesBefore);
+
+        JsonNode why = chat(s, "почему?");
+        assertThat(why.get("reply").asText()).contains("Принят банком ≠ исполнен");
+    }
+
 }

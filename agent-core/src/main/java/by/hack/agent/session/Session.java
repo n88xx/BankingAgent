@@ -20,6 +20,7 @@ public class Session {
     private ExecutionContext context;
     private ExecutionContext explainContext;
     private PendingClarification pendingClarification;
+    private Long lastDocumentId;
     private volatile Instant lastActivity;
     /** Черновик истёк (в т.ч. фоновой проверкой), а пользователю об этом ещё не сказали. */
     private boolean expiryUnreported;
@@ -81,6 +82,15 @@ public class Session {
 
     public void setExplainContext(ExecutionContext explainContext) {
         this.explainContext = explainContext;
+    }
+
+    /** id последнего документа, созданного в банке в этой сессии (для «что с моим платежом?»), или null. */
+    public Long lastDocumentId() {
+        return lastDocumentId;
+    }
+
+    public void setLastDocumentId(Long lastDocumentId) {
+        this.lastDocumentId = lastDocumentId;
     }
 
     public PendingClarification pendingClarification() {

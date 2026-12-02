@@ -173,6 +173,21 @@ class AgentLookupApiTest {
     }
 
     @Test
+    void statusByNumberAndUnknownNumber() throws Exception {
+        JsonNode r = chat(UUID.randomUUID().toString(), "статус платежа № 105");
+        assertThat(r.get("kind").asText()).isEqualTo("ANSWER");
+        assertThat(r.get("reply").asText()).contains("№ 105").contains("«Исполнен»").contains("списание проведено");
+
+        JsonNode none = chat(UUID.randomUUID().toString(), "что с платежом № 999");
+        assertThat(none.get("kind").asText()).isEqualTo("CLARIFICATION");
+        assertThat(none.get("reply").asText()).contains("№ 999 не нашёл");
+
+        JsonNode latest = chat(UUID.randomUUID().toString(), "что с моим платежом?");
+        assertThat(latest.get("kind").asText()).isEqualTo("ANSWER");
+        assertThat(latest.get("assumptions").toString()).contains("беру последний по дате платёж");
+    }
+
+    @Test
     void documentsUnavailableForSearch() throws Exception {
         faults.fail("documents", 500);
         JsonNode r = chat(UUID.randomUUID().toString(), "найди последний платёж астра");

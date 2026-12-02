@@ -63,6 +63,7 @@ public class ExecutionContext {
     private String answer;
     /** Найденные документы (поиск платежа / статус). */
     private List<DocumentDto> found = List.of();
+    private Long sessionDocumentId;
 
     public ExecutionContext(long clientId, ParsedRequest request, LocalDate today) {
         this.clientId = clientId;
@@ -277,6 +278,15 @@ public class ExecutionContext {
 
     public void setAnswer(String answer) {
         this.answer = answer;
+    }
+
+    /** id документа, созданного в банке в этой сессии (для STATUS_CHECK), или null. */
+    public Long sessionDocumentId() {
+        return sessionDocumentId;
+    }
+
+    public void setSessionDocumentId(Long sessionDocumentId) {
+        this.sessionDocumentId = sessionDocumentId;
     }
 
     public List<DocumentDto> found() {

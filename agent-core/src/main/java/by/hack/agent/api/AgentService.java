@@ -115,6 +115,7 @@ public class AgentService {
         // об истечении кнопочный ответ говорит сам (409 «время истекло» + draft в состоянии EXPIRED)
         return guarded(session, false, () -> {
             ExecutionContext ctx = confirmation.confirm(session, draftId, hash, "button");
+            rememberDocument(session, ctx);
             session.setExplainContext(ctx);
             return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
         });
@@ -297,6 +298,7 @@ public class AgentService {
 
         ExecutionContext ctx = new ExecutionContext(clientId, request, LocalDate.now(clock.withZone(MINSK)));
         ctx.setPreferredPayerAccount(preferredPayerAccount);
+        ctx.setSessionDocumentId(session.lastDocumentId());
         session.setContext(ctx);
         audit.event(AuditType.PLAN_BUILT, null, Map.of("intent", request.intent().name(),
                 "steps", plan.get().steps().stream().map(Step::title).toList()));
@@ -408,6 +410,7 @@ public class AgentService {
             return ok(composer.pendingDraftHint(session.context(), confirmation.timeoutSeconds()));
         }
         ExecutionContext ctx = confirmation.confirm(session, active.id(), active.hash(), "chat");
+        rememberDocument(session, ctx);
         session.setExplainContext(ctx);
         return ok(composer.compose(ctx, confirmation.timeoutSeconds()));
     }
@@ -565,6 +568,13 @@ public class AgentService {
     private Reply sessionNotFound() {
         return new Reply(404, composer.confirmationError(null,
                 "Сессия не найдена или устарела. В банк ничего не отправлено. Повторите запрос в чате."));
+    }
+
+    /** Документ, созданный в банке этим подтверждением, — для «что с моим платежом?» (STATUS_CHECK). */
+    private static void rememberDocument(Session session, ExecutionContext ctx) {
+        if (ctx != null && ctx.createdDocumentId() != null) {
+            session.setLastDocumentId(ctx.createdDocumentId());
+        }
     }
 
     private static Reply ok(AgentResponse body) {
