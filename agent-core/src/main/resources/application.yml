@@ -1,5 +1,8 @@
 server:
   port: 8080
+  # только локально: без авторизации сервис не должен быть виден в сети (Wi-Fi хакатона).
+  # Для интеграции по сети команды временно: --server.address=0.0.0.0
+  address: 127.0.0.1
 
 spring:
   application:
@@ -28,3 +31,6 @@ confirmation:
 
 audit:
   file: ../logs/audit.jsonl
+
+agent:
+  client-id: 2000000020   # демо-клиент (data/clients.json); авторизации в прототипе нет

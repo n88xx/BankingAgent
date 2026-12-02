@@ -224,6 +224,8 @@ GET  /api/audit?sessionId=uuid      → AuditEvent[]
 - `plan[].status`: `PENDING | RUNNING | DONE | WAITING | FAILED | SKIPPED`.
 - `draft`: `null`, если черновика нет. `draft.state`: `AWAITING_CONFIRM | CONFIRMED | REJECTED | EXPIRED`.
 - `fields[].source`: `API` (взято из банка, зелёный) | `AGENT` (предложено агентом, жёлтый) | `MISSING` (нужно заполнить, красный). `error`: текст ошибки предвалидации или `null`.
+- Уточнение (`kind: "CLARIFICATION"`) сохраняет контекст: интент и уже известные слоты ждут в сессии, следующее сообщение без нового интента с ними сливается («переведи денег» → «кому и сколько?» → «5000 астре, оплата по договору» → `DRAFT`). Новый явный интент, «нет» / «отмена» сбрасывают ожидание; «почему?» его не сбрасывает.
+- «почему?» (`EXPLAIN`) отвечает из трассы последнего ответа (`kind: "ANSWER"`): шаги, факты с источником, допущения, пробелы, а также `Trace.clarificationReason` (чего не хватало и почему без этого нельзя) и `Trace.failureReason` (какой вызов банка, код, что не сделано). Это внутренние поля трассы, в `AgentResponse` новых полей нет.
 - Ошибки самого agent-core (не банка) возвращаются тоже как `AgentResponse` с `kind: "ERROR"` и HTTP 200. Стектрейс пользователю **никогда** не показывается. HTTP 4xx только для битого запроса от UI (нет `sessionId`, неверный `draftId`); 409, если `hash` не совпал или черновик не в `AWAITING_CONFIRM`.
 
 ## 8. Контракт C: журнал аудита
@@ -237,6 +239,9 @@ GET  /api/audit?sessionId=uuid      → AuditEvent[]
 Типы событий: `USER_MESSAGE, INTENT_PARSED, CLARIFICATION_ASKED, PLAN_BUILT, API_CALL, API_ERROR, DRAFT_CREATED, VALIDATION_FAILED, CONFIRMATION_REQUESTED, CONFIRMATION_GRANTED, CONFIRMATION_REJECTED, CONFIRMATION_EXPIRED, DOCUMENT_SIGNED, EXPLANATION_GIVEN`.
 - `traceId`: один на обработку одного сообщения пользователя. `requestId`: значение `X-Request-ID` конкретного вызова банка.
 - Все вызовы банка логируются декоратором `AuditingBankClient`, а не вручную в бизнес-коде.
+- `API_CALL` / `API_ERROR` для **GET**: `details.attempt` = 1 или 2. На 5xx и таймаут GET повторяется ровно один раз, у каждой попытки свой `X-Request-ID` и своя запись. POST / PATCH / sign не повторяются никогда.
+- `INTENT_PARSED`: `details.parser` = `llm | fallback`; при откате с LLM на регулярки `details.fallbackReason` = `disabled | timeout | http_error | invalid_json | schema_mismatch | error`.
+- `CLARIFICATION_ASKED`: `details.reason` — код причины (`slot_missing | slot_invalid | unsupported_intent | payer_account | not_found | empty_result | confirmation_not_explicit`), `details.missing` — список слотов, которых не хватает или которые неверны, `details.explanation` — текст «почему спросил» (тот же, что в `Trace.clarificationReason`).
 
 ## 9. Контракт D: хеш черновика
 
@@ -264,6 +269,8 @@ GET  /api/audit?sessionId=uuid      → AuditEvent[]
 - `dateFrom`/`dateTo`: `YYYY-MM-DD`; относительные периоды («за прошлый месяц») модель переводит от `{{today}}`, который подставляет агент.
 - `documentRef`: номер документа, если назван («платёж 2026111»).
 - Нет в тексте → `null`. Модель **никогда не выдумывает** значения.
+- Ответ модели проходит тот же `SlotValidator`, что и ответ `FallbackParser`. LLM выключена, недоступна, не уложилась в `llm.timeout-seconds`, вернула не JSON или JSON не по схеме → разбор `FallbackParser` (в аудите `INTENT_PARSED.details.parser/fallbackReason`, контракт C).
+- Продолжение уточнения («5000 астре, оплата по договору») модель может разобрать как `UNKNOWN` или как тот же интент: слоты сливает код, не модель.
 
 Запрос к Ollama (`POST /api/chat`): `model`, `messages` = [system из `ml/prompts/nlu_system.txt` с подставленным `{{today}}`, user], `format` = содержимое `ml/prompts/nlu_schema.json`, `stream: false`, `think: false`, `keep_alive: "30m"`, `options: {temperature: 0, num_ctx: 4096}`. Эталонный `curl` лежит в `ml/README.md`.
 

@@ -4,17 +4,47 @@ Content-Type: application/json
 
 { "sessionId": "11111111-1111-1111-1111-111111111111", "text": "повтори последний платёж астра" }
 
-### Подтверждение (draftId и hash — из ответа выше)
-POST http://localhost:8080/api/drafts/d-1/confirm
+### «Почему?» — объяснение из трассы: шаги, факты с источниками, допущения, пробелы
+POST http://localhost:8080/api/chat
+Content-Type: application/json
+
+{ "sessionId": "11111111-1111-1111-1111-111111111111", "text": "почему?" }
+
+### Подтверждение кнопкой (draftId и hash — из ответа на первый запрос). Чужой hash → 409
+POST http://localhost:8080/api/drafts/PASTE_DRAFT_ID/confirm
 Content-Type: application/json
 
 { "sessionId": "11111111-1111-1111-1111-111111111111", "hash": "PASTE_HASH" }
 
-### Отмена
-POST http://localhost:8080/api/drafts/d-1/reject
+### Подтверждение текстом (подтверждает черновик, который ждёт подтверждения в этой сессии)
+POST http://localhost:8080/api/chat
 Content-Type: application/json
 
-{ "sessionId": "11111111-1111-1111-1111-111111111111" }
+{ "sessionId": "11111111-1111-1111-1111-111111111111", "text": "да" }
 
-### Журнал
+### Ветка «Отмена»: новый черновик → отмена → в банк ничего не уходит
+POST http://localhost:8080/api/chat
+Content-Type: application/json
+
+{ "sessionId": "22222222-2222-2222-2222-222222222222", "text": "повтори последний платёж астра" }
+
+###
+POST http://localhost:8080/api/drafts/PASTE_DRAFT_ID/reject
+Content-Type: application/json
+
+{ "sessionId": "22222222-2222-2222-2222-222222222222" }
+
+### Контрагент не найден → CLARIFICATION с подсказками
+POST http://localhost:8080/api/chat
+Content-Type: application/json
+
+{ "sessionId": "33333333-3333-3333-3333-333333333333", "text": "повтори платёж ромашке" }
+
+### Битый запрос (нет sessionId) → 400
+POST http://localhost:8080/api/chat
+Content-Type: application/json
+
+{ "text": "привет" }
+
+### Журнал аудита сессии (то же пишется в ../logs/audit.jsonl)
 GET http://localhost:8080/api/audit?sessionId=11111111-1111-1111-1111-111111111111
