@@ -17,6 +17,7 @@ import by.hack.agent.execution.Plan;
 import by.hack.agent.execution.Step;
 import by.hack.agent.nlu.FallbackParser;
 import by.hack.agent.nlu.Intent;
+import by.hack.agent.nlu.OllamaIntentExtractor;
 import by.hack.agent.nlu.ParsedRequest;
 import by.hack.agent.planning.Planner;
 import by.hack.agent.response.AgentResponse;
@@ -55,6 +56,7 @@ public class AgentService {
 
     private final SessionStore sessions;
     private final FallbackParser parser;
+    private final OllamaIntentExtractor extractor;
     private final Planner planner;
     private final Executor executor;
     private final ConfirmationService confirmation;
@@ -64,12 +66,14 @@ public class AgentService {
     private final Clock clock;
     private final long clientId;
 
-    public AgentService(SessionStore sessions, FallbackParser parser, Planner planner, Executor executor,
+    public AgentService(SessionStore sessions, FallbackParser parser, OllamaIntentExtractor extractor, Planner planner,
+                        Executor executor,
                         ConfirmationService confirmation, ResponseComposer composer, AuditLogger audit,
                         SlotValidator slotValidator, Clock clock,
                         @Value("${agent.client-id:2000000020}") long clientId) {
         this.sessions = sessions;
         this.parser = parser;
+        this.extractor = extractor;
         this.slotValidator = slotValidator;
         this.planner = planner;
         this.executor = executor;
@@ -85,8 +89,11 @@ public class AgentService {
         return guarded(session, true, () -> {
             confirmation.expireIfDue(session);
             audit.event(AuditType.USER_MESSAGE, null, Map.of("chars", text == null ? 0 : text.length()));
-            ParsedRequest request = parser.parse(text);
-            audit.event(AuditType.INTENT_PARSED, null, intentDetails(request, "fallback"));
+            OllamaIntentExtractor.Result parsed = extractor.parse(text);
+            ParsedRequest request = parsed.request();
+            Map<String, Object> parsedDetails = intentDetails(request, parsed.parser());
+            putIfSet(parsedDetails, "fallbackReason", parsed.fallbackReason());
+            audit.event(AuditType.INTENT_PARSED, null, parsedDetails);
 
             PendingClarification pending = session.pendingClarification();
             if (pending != null) {
@@ -181,7 +188,8 @@ public class AgentService {
                 return Optional.of(runPlan(session, pending.request(), account));
             }
         }
-        ParsedRequest slots = intent == Intent.UNKNOWN ? parser.parseContinuation(text) : request;
+        // ответ на уточнение без интента: слоты от модели, если она их нашла, иначе — регулярками
+        ParsedRequest slots = intent != Intent.UNKNOWN || hasSlots(request) ? request : parser.parseContinuation(text);
         return Optional.of(runPlan(session, merge(pending, slots), null));
     }
 
@@ -592,6 +600,11 @@ public class AgentService {
         putIfSet(details, "dateTo", r.dateTo());
         putIfSet(details, "documentRef", r.documentRef());
         return details;
+    }
+
+    private static boolean hasSlots(ParsedRequest r) {
+        return r.counterparty() != null || r.amount() != null || r.purpose() != null || r.dateFrom() != null
+                || r.dateTo() != null || r.documentRef() != null;
     }
 
     private static void putIfSet(Map<String, Object> map, String key, String value) {
