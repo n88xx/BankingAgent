@@ -9,37 +9,49 @@
 <body>
   <header>
     <h1>AI-агент бизнес-банка</h1>
-    <button id="btn-new-session" type="button">Новая сессия</button>
-    <button id="btn-audit" type="button">Аудит</button>
+    <span id="client-badge" class="badge">Клиент 2000000020 · демо</span>
+    <span class="spacer"></span>
+    <button id="btn-demo" type="button" class="secondary">Демо-сбои</button>
+    <button id="btn-audit" type="button" class="secondary">Журнал аудита</button>
+    <button id="btn-new-session" type="button" class="secondary">Новая сессия</button>
   </header>
 
   <main>
     <section id="chat" aria-label="Чат">
-      <div id="messages"></div>
+      <div id="messages" aria-live="polite"></div>
+      <div id="suggestions"></div>
       <form id="chat-form">
-        <input id="chat-input" type="text" autocomplete="off" placeholder="Например: повтори последний платёж АСТРА">
-        <button type="submit">Отправить</button>
+        <input id="chat-input" type="text" autocomplete="off" maxlength="1000"
+               placeholder="Например: повтори последний платёж АСТРА">
+        <button type="submit" id="btn-send">Отправить</button>
       </form>
     </section>
 
     <aside id="side">
       <section id="plan-block">
         <h2>План</h2>
-        <ol id="plan"></ol>
+        <ol id="plan"><li class="muted">Агент покажет шаги после первого запроса</li></ol>
       </section>
 
       <section id="draft-block" hidden>
-        <h2>Черновик платежа</h2>
+        <h2>Черновик платежа <span id="draft-state" class="state"></span></h2>
+        <div class="legend">
+          <span class="chip src-API">из банка</span>
+          <span class="chip src-AGENT">предложено агентом</span>
+          <span class="chip src-MISSING">нужно заполнить</span>
+        </div>
         <table id="draft-fields"></table>
+        <div id="draft-hash" class="muted small"></div>
         <div id="draft-timer"></div>
         <div class="draft-actions">
           <button id="btn-confirm" type="button">Подписать и отправить</button>
-          <button id="btn-reject" type="button">Отмена</button>
+          <button id="btn-reject" type="button" class="secondary">Отмена</button>
         </div>
+        <p class="muted small">Без нажатия «Подписать и отправить» в банк ничего не уходит.</p>
       </section>
 
       <section id="facts-block">
-        <h2>Факты</h2>
+        <h2>Факты <span class="muted small">(откуда)</span></h2>
         <ul id="facts"></ul>
         <h3>Допущения</h3>
         <ul id="assumptions"></ul>
@@ -50,8 +62,44 @@
   </main>
 
   <dialog id="audit-dialog">
-    <table id="audit-table"></table>
-    <button id="btn-audit-close" type="button">Закрыть</button>
+    <div class="dialog-head">
+      <h2>Журнал аудита сессии</h2>
+      <button id="btn-audit-refresh" type="button" class="secondary">Обновить</button>
+      <button id="btn-audit-close" type="button">Закрыть</button>
+    </div>
+    <div class="table-wrap"><table id="audit-table"></table></div>
+  </dialog>
+
+  <dialog id="demo-dialog">
+    <div class="dialog-head">
+      <h2>Демо-сбои mock-bank</h2>
+      <button id="btn-demo-close" type="button">Закрыть</button>
+    </div>
+    <p class="muted small">Работает, когда agent-core запущен с <code>--bank.mode=http</code> и mock-bank поднят на 127.0.0.1:5000.</p>
+    <div class="demo-row">
+      <label>Эндпоинт
+        <select id="fault-endpoint">
+          <option value="balance">balance — остаток</option>
+          <option value="documents">documents — история</option>
+          <option value="counterparties">counterparties — справочник</option>
+          <option value="client">client — профиль</option>
+          <option value="create">create — создание</option>
+          <option value="patch">patch — реквизиты</option>
+          <option value="sign">sign — подпись</option>
+        </select>
+      </label>
+      <label>Режим
+        <select id="fault-mode">
+          <option value="500">500 — сбой АБС</option>
+          <option value="delay">delay — таймаут</option>
+          <option value="empty">empty — пусто</option>
+          <option value="off">off — выключить</option>
+        </select>
+      </label>
+      <button id="btn-fault-apply" type="button">Применить</button>
+      <button id="btn-fault-reset" type="button" class="secondary">Сбросить всё</button>
+    </div>
+    <div id="fault-status" class="small"></div>
   </dialog>
 
   <script src="app.js"></script>

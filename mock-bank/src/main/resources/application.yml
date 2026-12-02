@@ -1,12 +1,17 @@
 server:
   port: 5000
+  # только локально: на демо данные не покидают машину. Для интеграции по сети команды: --server.address=0.0.0.0
+  address: 127.0.0.1
 
 spring:
   application:
     name: mock-bank
+  jackson:
+    default-property-inclusion: always
 
 data:
   dir: ../data
 
 mock:
   strict-iban: false    # true = 400 на IBAN с неверной контрольной суммой (PLAN.md, раздел 6)
+  delay-seconds: 7      # режим сбоя delay: дольше таймаута агента (5 с)

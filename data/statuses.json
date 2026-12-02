@@ -1,7 +1,37 @@
 [
-  { "id": 17001, "name": "Черновик",           "iconName": "InProgress", "statusColor": "#9B9B9B" },
-  { "id": 17010, "name": "Готов к подписанию", "iconName": "InProgress", "statusColor": "#F5A623" },
-  { "id": 17020, "name": "Принят банком",      "iconName": "InProgress", "statusColor": "#2B7DE9" },
-  { "id": 17041, "name": "Исполнен",           "iconName": "Success",    "statusColor": "#21A19A" },
-  { "id": 17050, "name": "Отклонен",           "iconName": "Error",      "statusColor": "#D0021B" }
+  {
+    "id": 17001,
+    "name": "Черновик",
+    "businessDescription": null,
+    "iconName": "InProgress",
+    "statusColor": "#9B9B9B"
+  },
+  {
+    "id": 17010,
+    "name": "Готов к подписанию",
+    "businessDescription": null,
+    "iconName": "InProgress",
+    "statusColor": "#F5A623"
+  },
+  {
+    "id": 17020,
+    "name": "Принят банком",
+    "businessDescription": null,
+    "iconName": "InProgress",
+    "statusColor": "#2B7DE9"
+  },
+  {
+    "id": 17041,
+    "name": "Исполнен",
+    "businessDescription": null,
+    "iconName": "Success",
+    "statusColor": "#21A19A"
+  },
+  {
+    "id": 17050,
+    "name": "Отклонен",
+    "businessDescription": null,
+    "iconName": "Error",
+    "statusColor": "#D0021B"
+  }
 ]

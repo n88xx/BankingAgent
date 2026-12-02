@@ -191,17 +191,31 @@ class AgentLookupApiTest {
         assertThat(latest.get("assumptions").toString()).contains("беру последний по дате платёж");
     }
 
-    /** Без реализации прогноза (J2): честное «пока недоступен», ни одной выдуманной цифры, пробел в трассе. */
+    /**
+     * Прогноз (ForecastService, J2): остаток 24950.00; АСТРА платили в октябре (3000.00) и ноябре (5000.00) —
+     * 2 из 3 месяцев, регулярный, медиана 4000.00; Белтехсервис один раз — не регулярный. Запас 20950.00.
+     * Поступлений в данных нет — это пробел; «почему?» показывает факты, допущения и пробелы.
+     */
     @Test
-    void forecastWithoutImplementationIsHonest() throws Exception {
+    void forecastFromHistory() throws Exception {
         String s = UUID.randomUUID().toString();
         JsonNode r = chat(s, "хватит денег до конца месяца?");
         assertThat(r.get("kind").asText()).isEqualTo("ANSWER");
-        assertThat(r.get("reply").asText()).contains("Прогноз пока недоступен").doesNotContainPattern("\\d");
-        assertThat(r.get("gaps").toString()).contains("модуль прогноза не подключён");
-        assertThat(r.get("suggestions").toString()).contains("Какой у меня остаток?");
+        assertThat(r.get("reply").asText()).contains("хватит").contains("24950.00").contains("4000.00")
+                .contains("20950.00").doesNotContain("Белтехсервис");
+        assertThat(r.get("facts").toString()).contains("Регулярный платёж ООО \\\"АСТРА\\\": 2 из 3");
+        assertThat(r.get("assumptions").toString()).contains("медиана");
+        assertThat(r.get("gaps").toString()).contains("Поступлений");
         JsonNode why = chat(s, "почему?");
-        assertThat(why.get("reply").asText()).contains("модуль прогноза не подключён");
+        assertThat(why.get("reply").asText()).contains("Поступлений").contains("медиана");
+    }
+
+    @Test
+    void forecastWhenBalanceUnavailable() throws Exception {
+        faults.fail("balance", 500);
+        JsonNode r = chat(UUID.randomUUID().toString(), "хватит денег до конца месяца?");
+        assertThat(r.get("kind").asText()).isEqualTo("ERROR");
+        assertThat(r.get("reply").asText()).contains("Не могу построить прогноз").contains("В банк ничего не отправлено");
     }
 
     @Test
